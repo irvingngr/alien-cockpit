@@ -29,8 +29,8 @@
 You do **not** need Visual Studio or any compiler to use AlienCockpit:
 
 1. Open the [**GitHub Releases**](https://github.com/irvingngr/alien-cockpit/releases/latest) page.
-2. Download the latest precompiled `AlienCockpit-v*.zip` package.
-3. Extract the folder anywhere on your PC and run **`AlienCockpit.exe`**.
+2. Download the latest standalone **`AlienCockpit.exe`** (or `AlienCockpit-v*.zip`).
+3. Run **`AlienCockpit.exe`** directly from any folder — all UI assets and device mappings are compiled into the single executable (no loose `ui/` or `Mappings/` folders needed).
 
 *(Tip: Enable **Always Run as Administrator** in `Settings → System & Boot` if you want automatic elevated access for ACPI BIOS fan curves.)*
 

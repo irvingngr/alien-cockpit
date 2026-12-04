@@ -36,19 +36,17 @@ jobs:
           /p:Platform=x64
           /m
 
-      - name: Package AlienCockpit artifact
+      - name: Package standalone AlienCockpit executable
         run: |
           mkdir dist
-          xcopy /E /I /Y x64\Release\AlienCockpit.exe dist\
-          xcopy /E /I /Y AlienCockpit\ui dist\ui\
-          xcopy /E /I /Y AlienCockpit\Mappings dist\Mappings\
+          copy /Y x64\Release\AlienCockpit.exe dist\AlienCockpit.exe
 
       - name: Create Release Zip
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $tag = $env:GITHUB_REF_NAME
-          Compress-Archive -Path dist\* -DestinationPath "AlienCockpit-$tag-win11-x64.zip" -Force
+          Compress-Archive -Path dist\AlienCockpit.exe -DestinationPath "AlienCockpit-$tag-win11-x64.zip" -Force
 
       - name: Upload AlienCockpit Artifact
         uses: actions/upload-artifact@v4
@@ -61,5 +59,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: "AlienCockpit ${{ github.ref_name }}"
-          files: "AlienCockpit-${{ github.ref_name }}-win11-x64.zip"
+          files: |
+            dist/AlienCockpit.exe
+            AlienCockpit-${{ github.ref_name }}-win11-x64.zip
           generate_release_notes: true

@@ -63,10 +63,6 @@
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
     </Manifest>
-    <PostBuildEvent>
-      <Command>xcopy /E /I /Y "$(ProjectDir)ui" "$(OutDir)ui"
-xcopy /E /I /Y "$(ProjectDir)Mappings" "$(OutDir)Mappings"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
@@ -89,10 +85,6 @@ xcopy /E /I /Y "$(ProjectDir)Mappings" "$(OutDir)Mappings"</Command>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
     </Manifest>
-    <PostBuildEvent>
-      <Command>xcopy /E /I /Y "$(ProjectDir)ui" "$(OutDir)ui"
-xcopy /E /I /Y "$(ProjectDir)Mappings" "$(OutDir)Mappings"</Command>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />

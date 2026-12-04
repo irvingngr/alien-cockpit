@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cockpit — Ultra-Lightweight Windows 11 RGB, Thermal &amp; Battery Command Center</title>
+  <meta name="description" content="Cockpit is an independent, open-source C++20 command center for Windows 11. Control per-key RGB lighting, ACPI thermal &amp; fan curves, connected wireless device battery telemetry, and profiles from a single standalone executable." />
+  <meta property="og:title" content="Cockpit — Precision Hardware Control for Windows 11" />
+  <meta property="og:description" content="Ultra-lightweight open-source C++20 &amp; WebView2 command center. Per-key RGB studio, live thermal &amp; fan telemetry, system tray battery status, and single-file portable build." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/screenshots/performance.webp" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Sticky Header -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="#top" class="brand-link" id="nav-brand">
+        <img src="assets/icon.png" alt="Cockpit Icon" class="brand-mark" width="28" height="28" />
+        <span class="brand-name">COCKPIT</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Primary Navigation">
+        <a href="#interface" data-i18n="navInterface">Interface</a>
+        <a href="#capabilities" data-i18n="navCapabilities">Capabilities</a>
+        <a href="#architecture" data-i18n="navArchitecture">Architecture</a>
+        <a href="#download" data-i18n="navDownload">Install</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-toggle" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" id="lang-en" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" id="lang-es" data-lang="es">ES</button>
+        </div>
+        <a href="https://github.com/irvingngr/alien-cockpit/releases/latest" class="btn btn-primary btn-sm" id="header-download-btn" target="_blank" rel="noopener noreferrer" data-i18n="headerDownload">
+          Download
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-content">
+          <p class="hero-kicker" data-i18n="heroKicker">Windows 11 Native C++20 &bull; Open Source MIT</p>
+          <h1 class="hero-title" data-i18n="heroTitle">Precision hardware control. Zero background bloat.</h1>
+          <p class="hero-subtitle" data-i18n="heroSubtitle">
+            Cockpit is an ultra-lightweight desktop command center for Windows 11. Manage per-key RGB lighting, ACPI thermal modes and fan curves, connected wireless battery telemetry, and automation profiles from a single standalone executable.
+          </p>
+
+          <div class="hero-cta-row">
+            <a href="https://github.com/irvingngr/alien-cockpit/releases/latest" class="btn btn-primary btn-lg" id="hero-download-btn" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span data-i18n="heroDownloadBtn">Download for Windows 11</span>
+              <span class="version-tag" id="latest-version-badge">v1.0.18</span>
+            </a>
+            <a href="https://github.com/irvingngr/alien-cockpit" class="btn btn-secondary btn-lg" id="hero-github-btn" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+              <span data-i18n="heroGithubBtn">View Source Code</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="spec-strip" aria-label="Key technical specifications">
+          <div class="spec-cell">
+            <span class="spec-val" data-i18n="spec1Val">1 Standalone .EXE</span>
+            <span class="spec-label" data-i18n="spec1Label">All assets compiled inside</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-val" data-i18n="spec2Val">~0% Idle CPU</span>
+            <span class="spec-label" data-i18n="spec2Label">Native C++20 engine</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-val" data-i18n="spec3Val">Live Tray Battery</span>
+            <span class="spec-label" data-i18n="spec3Label">Hover &amp; right-click status</span>
+          </div>
+          <div class="spec-cell">
+            <span class="spec-val" data-i18n="spec4Val">100% Offline</span>
+            <span class="spec-label" data-i18n="spec4Label">No telemetry or accounts</span>
+          </div>
+        </div>
+
+        <div class="hero-preview-wrap">
+          <img
+            src="assets/screenshots/performance.webp"
+            alt="Cockpit Performance and System Telemetry interface showing live CPU, GPU, DDR5 memory, storage gauges and BIOS thermal mode controls"
+            class="hero-preview-img"
+            id="hero-preview-img"
+            width="1024"
+            height="645"
+          />
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive 8-Screen Interface Explorer -->
+    <section class="section" id="interface">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker" data-i18n="interfaceKicker">Complete Application Tour</p>
+          <h2 class="section-title" data-i18n="interfaceTitle">Every module crafted for speed and clarity.</h2>
+          <p class="section-desc" data-i18n="interfaceDesc">
+            Inspect all eight real-time screens from Cockpit. Switch views below or click any screenshot to inspect it in full resolution.
+          </p>
+        </div>
+
+        <div class="showcase-tabs" id="showcase-tabs" role="tablist" aria-label="Application screens"></div>
+
+        <div class="showcase-stage">
+          <div class="showcase-viewport">
+            <img
+              src="assets/screenshots/lighting-keyboard.webp"
+              alt="Cockpit RGB Lighting Studio Keyboard View"
+              class="showcase-main-img"
+              id="showcase-main-img"
+              width="1024"
+              height="645"
+            />
+            <button type="button" class="stage-nav-btn stage-prev" id="stage-prev" aria-label="Previous screenshot">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            </button>
+            <button type="button" class="stage-nav-btn stage-next" id="stage-next" aria-label="Next screenshot">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <button type="button" class="stage-zoom-btn" id="stage-zoom-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+              <span data-i18n="expandLabel">Full Screen</span>
+            </button>
+          </div>
+          <div class="showcase-caption-bar">
+            <div class="caption-text">
+              <h3 id="showcase-title"></h3>
+              <p id="showcase-desc"></p>
+            </div>
+            <div class="caption-counter" id="showcase-counter">01 / 08</div>
+          </div>
+        </div>
+
+        <div class="showcase-filmstrip" id="showcase-filmstrip" aria-label="Screenshot thumbnails"></div>
+      </div>
+    </section>
+
+    <!-- Core Capabilities -->
+    <section class="section" id="capabilities">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker" data-i18n="capKicker">Core Engineering</p>
+          <h2 class="section-title" data-i18n="capTitle">Built like an instrument, not an ad platform.</h2>
+          <p class="section-desc" data-i18n="capDesc">
+            Direct low-level USB HID and ACPI BIOS communication paired with a hardware-accelerated PerMonitorV2 WebView2 interface.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card">
+            <span class="feature-num">01 / LIGHTING</span>
+            <h3 data-i18n="feat1Title">30 FPS Per-Key &amp; Zone RGB Studio</h3>
+            <p data-i18n="feat1Desc">
+              Drag-select individual keys, rear lightbars, fan rings, wireless mouse zones, and multi-LED touchpads. Includes Static, Breathing, Pulse, Morph, Spectrum, Wave, Aurora palettes, keystroke Waves ripple, and a live Hardware LED Probe Deck.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">02 / THERMALS</span>
+            <h3 data-i18n="feat2Title">ACPI BIOS Thermal &amp; Fan Curves</h3>
+            <p data-i18n="feat2Desc">
+              Monitor 12+ live ESIF thermal sensors alongside real-time multi-fan RPM gauges. Switch instantly between Battery, Quiet, Balanced, Performance, Overdrive, or custom drag-and-drop fan curves.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">03 / PERFORMANCE</span>
+            <h3 data-i18n="feat3Title">Real-Time System Telemetry</h3>
+            <p data-i18n="feat3Desc">
+              Live gauges for CPU utilization, clock speed, package wattage, discrete GPU load and temperature, DDR5 memory allocation &amp; XMP status, plus NVMe storage read/write throughput.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">04 / BATTERY</span>
+            <h3 data-i18n="feat4Title">Unified Peripheral Battery Monitor</h3>
+            <p data-i18n="feat4Desc">
+              Track your laptop battery alongside wireless controllers (Xbox, DualSense, DualShock 4), gaming headsets, Bluetooth peripherals, and HID wireless mice — all visible in the app and directly in the Windows System Tray.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">05 / PROFILES</span>
+            <h3 data-i18n="feat5Title">Smart Profiles &amp; Power Rules</h3>
+            <p data-i18n="feat5Desc">
+              Create, rename, duplicate, and automatically switch profiles per running application or power state. Configure AC/Battery dimming rules, low-battery keyboard matrix alerts, and customizable boot intro animations.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-num">06 / PORTABLE</span>
+            <h3 data-i18n="feat6Title">Single-File Standalone Executable</h3>
+            <p data-i18n="feat6Desc">
+              Every UI asset, stylesheet, icon, and hardware mapping table is compiled directly into one portable .exe. Drop it anywhere, run with zero loose folders, and enable native minimized Windows 11 startup.
+            </p>
+          </article>
+        </div>
+
+        <!-- System Tray Highlight -->
+        <div class="tray-callout">
+          <div>
+            <p class="section-kicker" data-i18n="trayKicker">Always One Glance Away</p>
+            <h3 data-i18n="trayTitle">Live connected device battery status in the System Tray</h3>
+            <p data-i18n="trayDesc">
+              Keep Cockpit tucked quietly in the notification area. Check exact battery percentages for every connected device without even opening the main window.
+            </p>
+            <ul class="tray-points">
+              <li data-i18n="trayPoint1">Mouse-over tooltip displays lighting state plus every connected device battery percentage</li>
+              <li data-i18n="trayPoint2">Right-click menu lists all connected batteries with charging/AC state — click any row to jump straight to Power &amp; Battery</li>
+              <li data-i18n="trayPoint3">Switch profiles, toggle lighting, or wake the full dashboard in one click</li>
+            </ul>
+          </div>
+
+          <div class="tray-mockup" aria-label="System tray context menu preview">
+            <div class="tray-mock-label">
+              <span data-i18n="trayMockTitle">SYSTEM TRAY &bull; RIGHT-CLICK &amp; HOVER</span>
+              <span>ON</span>
+            </div>
+            <div class="tray-mock-menu">
+              <div class="tray-mock-row header" data-i18n="trayMockHeader">Battery Status</div>
+              <div class="tray-mock-row">
+                <span>System Battery (Plugged In)</span>
+                <span class="tray-mock-pct">100%</span>
+              </div>
+              <div class="tray-mock-row">
+                <span>Xbox Controller #1</span>
+                <span class="tray-mock-pct mid">65%</span>
+              </div>
+              <div class="tray-mock-row">
+                <span>Xbox Headset #1</span>
+                <span class="tray-mock-pct mid">65%</span>
+              </div>
+              <div class="tray-mock-divider"></div>
+              <div class="tray-mock-row">
+                <span>&#10003; Profile: Default</span>
+                <span></span>
+              </div>
+              <div class="tray-mock-row">
+                <span>&#10003; Lights Enabled</span>
+                <span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture & Comparison -->
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-header">
+          <p class="section-kicker" data-i18n="archKicker">Lightweight Architecture</p>
+          <h2 class="section-title" data-i18n="archTitle">Engineered to stay out of your way.</h2>
+          <p class="section-desc" data-i18n="archDesc">
+            Heavy preinstalled hardware control suites run permanent background daemons, telemetry collectors, and auto-updaters. Cockpit strips everything down to one clean native binary.
+          </p>
+        </div>
+
+        <div class="compare-table-wrap">
+          <table class="compare-table">
+            <thead>
+              <tr>
+                <th data-i18n="colMetric">Dimension</th>
+                <th data-i18n="colHeavy">Heavy Vendor Suites</th>
+                <th data-i18n="colCockpit">Cockpit</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-i18n="row1Name">Idle CPU Overhead</td>
+                <td data-i18n="row1Old">2%&ndash;8% constant polling &amp; telemetry</td>
+                <td><span class="compare-good">&check;</span><span data-i18n="row1New">Near 0% idle native C++20 loop</span></td>
+              </tr>
+              <tr>
+                <td data-i18n="row2Name">Package &amp; Disk Footprint</td>
+                <td data-i18n="row2Old">500 MB+ multi-service installer</td>
+                <td><span class="compare-good">&check;</span><span data-i18n="row2New">1 standalone portable .exe, zero loose folders</span></td>
+              </tr>
+              <tr>
+                <td data-i18n="row3Name">Background Services</td>
+                <td data-i18n="row3Old">Multiple always-on Windows services &amp; updaters</td>
+                <td><span class="compare-good">&check;</span><span data-i18n="row3New">Zero background services &mdash; closes cleanly on exit</span></td>
+              </tr>
+              <tr>
+                <td data-i18n="row4Name">Peripheral Battery Status</td>
+                <td data-i18n="row4Old">Split across separate brand apps</td>
+                <td><span class="compare-good">&check;</span><span data-i18n="row4New">Unified UI + System Tray hover &amp; right-click percentages</span></td>
+              </tr>
+              <tr>
+                <td data-i18n="row5Name">Privacy &amp; Licensing</td>
+                <td data-i18n="row5Old">Proprietary, telemetry-heavy, account prompts</td>
+                <td><span class="compare-good">&check;</span><span data-i18n="row5New">100% offline, open-source MIT License</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Quick Start -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="download-panel">
+          <p class="section-kicker" data-i18n="dlKicker">Quick Installation</p>
+          <h2 class="section-title" data-i18n="dlTitle">Ready to run in seconds.</h2>
+          <p class="section-desc" data-i18n="dlDesc">
+            No installer wizard, no loose resource folders, and no Visual Studio required. Download the standalone executable and launch.
+          </p>
+
+          <div class="steps-grid">
+            <div class="step-item">
+              <div class="step-num">STEP 01</div>
+              <h3 data-i18n="step1Title">Download the latest release</h3>
+              <p data-i18n="step1Desc">Grab the precompiled standalone Windows x64 executable or ZIP archive directly from GitHub Releases.</p>
+            </div>
+            <div class="step-item">
+              <div class="step-num">STEP 02</div>
+              <h3 data-i18n="step2Title">Run directly anywhere</h3>
+              <p data-i18n="step2Desc">Place the single .exe in any folder and launch it. All interface assets and device mappings are compiled inside.</p>
+            </div>
+            <div class="step-item">
+              <div class="step-num">STEP 03</div>
+              <h3 data-i18n="step3Title">Optional BIOS fan elevation</h3>
+              <p data-i18n="step3Desc">Enable &ldquo;Always Run as Administrator&rdquo; in System &amp; Boot for automatic elevated ACPI BIOS fan curve control.</p>
+            </div>
+          </div>
+
+          <div class="download-footer-bar">
+            <div class="req-list">
+              <span>Windows 11 / 10 (64-bit)</span>
+              <span>Edge WebView2 Runtime</span>
+              <span>USB HID RGB / ACPI BIOS</span>
+            </div>
+            <div class="download-actions">
+              <a href="https://github.com/irvingngr/alien-cockpit/releases/latest" class="btn btn-primary" id="bottom-download-btn" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span data-i18n="bottomDownloadBtn">Download Latest Release</span>
+              </a>
+              <a href="https://github.com/irvingngr/alien-cockpit/releases" class="btn btn-secondary" id="all-releases-btn" target="_blank" rel="noopener noreferrer" data-i18n="allReleasesBtn">
+                All Releases
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <a href="#top" class="brand-link">
+          <img src="assets/icon.png" alt="Cockpit Icon" class="brand-mark" width="24" height="24" />
+          <span class="brand-name">COCKPIT</span>
+        </a>
+        <div class="footer-links">
+          <a href="https://github.com/irvingngr/alien-cockpit" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/irvingngr/alien-cockpit/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
+          <a href="https://github.com/irvingngr/alien-cockpit/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">Issues</a>
+          <a href="https://github.com/irvingngr/alien-cockpit/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+          <a href="https://ngservers.net" target="_blank" rel="noopener noreferrer">Irving Ngr</a>
+        </div>
+      </div>
+      <p class="footer-disclaimer" data-i18n="footerDisclaimer">
+        Independent open-source software crafted by Irving Ngr and released under the MIT License. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. Provided &ldquo;as is&rdquo; without warranty of any kind.
+      </p>
+    </div>
+  </footer>
+
+  <!-- Fullscreen Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Close preview">&times;</button>
+    <div class="lightbox-inner">
+      <img src="" alt="" class="lightbox-img" id="lightbox-img" />
+      <div class="lightbox-bar">
+        <span id="lightbox-caption"></span>
+        <span id="lightbox-counter"></span>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

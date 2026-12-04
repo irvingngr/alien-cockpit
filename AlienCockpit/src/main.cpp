@@ -73,12 +73,84 @@ static HANDLE g_telemetryWakeEvent = nullptr;
 static HANDLE g_telemetryBatteryWakeEvent = nullptr;
 static HANDLE g_telemetryThread = nullptr;
 static HHOOK g_kbdHook = nullptr;
+static std::string g_pendingNavigateTab;
 
 static std::wstring GetExeDirectory() {
     wchar_t path[MAX_PATH]{};
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     PathRemoveFileSpecW(path);
     return std::wstring(path);
+}
+
+static std::wstring ToLowerAsciiW(std::wstring s) {
+    for (wchar_t& ch : s) {
+        if (ch >= L'A' && ch <= L'Z') ch = static_cast<wchar_t>(ch + (L'a' - L'A'));
+    }
+    return s;
+}
+
+static bool LoadEmbeddedResource(UINT resId, const BYTE*& outData, DWORD& outSize) {
+    HRSRC hRes = FindResourceW(hInst, MAKEINTRESOURCEW(resId), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
+    if (!hRes) return false;
+    DWORD sz = SizeofResource(hInst, hRes);
+    if (sz == 0) return false;
+    HGLOBAL hMem = LoadResource(hInst, hRes);
+    if (!hMem) return false;
+    const void* ptr = LockResource(hMem);
+    if (!ptr) return false;
+    outData = static_cast<const BYTE*>(ptr);
+    outSize = sz;
+    return true;
+}
+
+static bool ResolveEmbeddedUiResource(const std::wstring& rawPath, UINT& outResId, const wchar_t*& outMime) {
+    std::wstring p = ToLowerAsciiW(rawPath);
+    if (p.empty() || p == L"/" || p == L"/index.html") {
+        outResId = IDR_UI_INDEX_HTML;
+        outMime = L"text/html; charset=utf-8";
+        return true;
+    }
+    if (p == L"/styles.css") {
+        outResId = IDR_UI_STYLES_CSS;
+        outMime = L"text/css; charset=utf-8";
+        return true;
+    }
+    if (p == L"/app.js") {
+        outResId = IDR_UI_APP_JS;
+        outMime = L"application/javascript; charset=utf-8";
+        return true;
+    }
+    if (p == L"/assets/cockpit.png" || p == L"/favicon.ico") {
+        outResId = IDR_UI_ASSET_COCKPIT;
+        outMime = L"image/png";
+        return true;
+    }
+    if (p == L"/assets/alien-w.png") {
+        outResId = IDR_UI_ASSET_ALIEN_W;
+        outMime = L"image/png";
+        return true;
+    }
+    if (p == L"/assets/alien-b.png") {
+        outResId = IDR_UI_ASSET_ALIEN_B;
+        outMime = L"image/png";
+        return true;
+    }
+    if (p == L"/assets/fan-w.png") {
+        outResId = IDR_UI_ASSET_FAN_W;
+        outMime = L"image/png";
+        return true;
+    }
+    if (p == L"/assets/fan-b.png") {
+        outResId = IDR_UI_ASSET_FAN_B;
+        outMime = L"image/png";
+        return true;
+    }
+    if (p == L"/assets/aw18-10.png") {
+        outResId = IDR_UI_ASSET_AW18;
+        outMime = L"image/png";
+        return true;
+    }
+    return false;
 }
 
 static DWORD WINAPI TelemetryWorkerProc(LPVOID) {
@@ -196,6 +268,24 @@ static bool EnsureTrayIconAdded(HWND hwnd) {
     return false;
 }
 
+static std::vector<BatteryDeviceInfo> GetBatteriesForTray() {
+    auto batts = CockpitBridge::GetCachedBatteries();
+    if (batts.empty()) {
+        SYSTEM_POWER_STATUS sps{};
+        if (GetSystemPowerStatus(&sps) && sps.BatteryFlag != 128 && sps.BatteryLifePercent <= 100) {
+            BatteryDeviceInfo sys;
+            sys.id = "system-battery";
+            sys.name = "System Battery";
+            sys.type = "system";
+            sys.percentage = static_cast<int>(sps.BatteryLifePercent);
+            sys.charging = (sps.BatteryFlag & 8) != 0;
+            sys.acOnline = (sps.ACLineStatus == 1);
+            batts.push_back(sys);
+        }
+    }
+    return batts;
+}
+
 static void UpdateTrayIconAndTooltip(bool forceScan = false) {
     if (!conf || g_exiting.load(std::memory_order_acquire) || !mDlg) return;
     if (!g_trayAdded) {
@@ -205,28 +295,53 @@ static void UpdateTrayIconAndTooltip(bool forceScan = false) {
     }
     PopulateTrayNotifyData(mDlg);
 
-    bool lightsEffectivelyOn = (conf->lightsOn && conf->stateOn);
-    std::wstring tip = L"AlienCockpit | Lights: ";
-    tip += (lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF");
-
     if (forceScan && g_telemetryBatteryWakeEvent) {
         SetEvent(g_telemetryBatteryWakeEvent);
     }
 
-    for (const auto& b : CockpitBridge::GetCachedBatteries()) {
-        std::wstring part;
+    bool lightsEffectivelyOn = (conf->lightsOn && conf->stateOn);
+    auto batts = GetBatteriesForTray();
+
+    std::wstring tip = (batts.size() > 3)
+        ? (std::wstring(L"AlienCockpit \u2022 ") + (lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF"))
+        : (std::wstring(L"AlienCockpit | Lights: ") + (lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF"));
+
+    const size_t kMaxTipLen = 127;
+    size_t shown = 0;
+    for (size_t i = 0; i < batts.size(); ++i) {
+        const auto& b = batts[i];
         std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
-        if (b.type == "system") {
-            part = L" | Laptop: " + pctStr;
-        } else if (b.type == "mouse") {
-            part = L" | Mouse: " + pctStr;
-        } else {
-            part = L" | " + Utf8ToWide(b.name.substr(0, 14)) + L": " + pctStr;
+        std::wstring stateSuffix;
+        if (b.charging) stateSuffix = L" (Chg)";
+        else if (b.acOnline && b.type == "system") stateSuffix = L" (AC)";
+
+        std::wstring label = (b.type == "system") ? L"Laptop" : Utf8ToWide(b.name);
+        if (label.empty()) label = L"Device";
+
+        std::wstring line = L"\n" + label + L": " + pctStr + stateSuffix;
+        size_t remainingAfter = batts.size() - i - 1;
+        size_t reserve = (remainingAfter > 0) ? 10 : 0;
+
+        if (tip.size() + line.size() + reserve > kMaxTipLen) {
+            std::wstring fixedTail = L": " + pctStr;
+            if (tip.size() + 1 + 4 + fixedTail.size() + reserve <= kMaxTipLen) {
+                size_t maxLabel = kMaxTipLen - tip.size() - 1 - fixedTail.size() - reserve;
+                if (label.size() > maxLabel && maxLabel > 1) {
+                    label = label.substr(0, maxLabel - 1) + L"\u2026";
+                }
+                line = L"\n" + label + fixedTail;
+            } else {
+                std::wstring more = L"\n+" + std::to_wstring(batts.size() - shown) + L" more";
+                if (tip.size() + more.size() <= kMaxTipLen) {
+                    tip += more;
+                }
+                break;
+            }
         }
-        if (tip.size() + part.size() < 127) {
-            tip += part;
-        }
+        tip += line;
+        ++shown;
     }
+
     wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE);
     if (!Shell_NotifyIconW(NIM_MODIFY, &g_nid)) {
         g_trayAdded = false;
@@ -335,6 +450,21 @@ static void EnsureDefaultDeviceMappings() {
     if (!conf) return;
     std::wstring csvPath = GetExeDirectory() + L"\\Mappings\\devices.csv";
     std::string csvPathUtf8 = WideToUtf8(csvPath);
+    std::string csvContent;
+    {
+        std::ifstream diskFile(csvPathUtf8, std::ios::binary);
+        if (diskFile.is_open()) {
+            std::ostringstream ss;
+            ss << diskFile.rdbuf();
+            csvContent = ss.str();
+        } else {
+            const BYTE* resData = nullptr;
+            DWORD resSize = 0;
+            if (LoadEmbeddedResource(IDR_DEVICES_CSV, resData, resSize) && resData && resSize > 0) {
+                csvContent.assign(reinterpret_cast<const char*>(resData), resSize);
+            }
+        }
+    }
     std::vector<AlienFX_SDK::Afx_light> darfonTemplate = BuildDarfonPerKeyTemplate();
 
     bool anyAdded = false;
@@ -368,49 +498,47 @@ static void EnsureDefaultDeviceMappings() {
                     [](const AlienFX_SDK::Afx_light& l) { return l.lightid == 1 || l.lightid == 2 || l.lightid == 3; });
             dev.lights.clear();
 
-            if (!isMouseDevice) {
-                // 1. Try matching vid/pid in Mappings/devices.csv (first matching block)
-                std::ifstream file(csvPathUtf8);
-                if (file.is_open()) {
-                    std::string line;
-                    bool inMatchingDevice = false;
-                    bool foundDevice = false;
-                    while (std::getline(file, line)) {
-                        if (line.empty()) continue;
-                        std::vector<std::string> cols = ParseCsvLine(line);
-                        if (cols.empty()) continue;
+            if (!isMouseDevice && !csvContent.empty()) {
+                // 1. Try matching vid/pid in Mappings/devices.csv (external override or embedded RCDATA)
+                std::istringstream file(csvContent);
+                std::string line;
+                bool inMatchingDevice = false;
+                bool foundDevice = false;
+                while (std::getline(file, line)) {
+                    if (line.empty()) continue;
+                    std::vector<std::string> cols = ParseCsvLine(line);
+                    if (cols.empty()) continue;
 
-                        if (cols[0] == "0" && cols.size() >= 4) {
-                            if (foundDevice) break;
-                            int fvid = std::atoi(cols[1].c_str());
-                            int fpid = std::atoi(cols[2].c_str());
-                            inMatchingDevice = (fvid == dev.vid && fpid == dev.pid);
-                            if (inMatchingDevice) foundDevice = true;
-                        } else if (cols[0] == "3") {
-                            if (inMatchingDevice) break;
-                            inMatchingDevice = false;
-                        } else if (inMatchingDevice && cols[0] == "1" && cols.size() >= 4) {
-                            byte lid = static_cast<byte>(std::atoi(cols[1].c_str()));
-                            bool dup = std::any_of(dev.lights.begin(), dev.lights.end(),
-                                [lid](const AlienFX_SDK::Afx_light& x) { return x.lightid == lid; });
-                            if (dup) continue;
+                    if (cols[0] == "0" && cols.size() >= 4) {
+                        if (foundDevice) break;
+                        int fvid = std::atoi(cols[1].c_str());
+                        int fpid = std::atoi(cols[2].c_str());
+                        inMatchingDevice = (fvid == dev.vid && fpid == dev.pid);
+                        if (inMatchingDevice) foundDevice = true;
+                    } else if (cols[0] == "3") {
+                        if (inMatchingDevice) break;
+                        inMatchingDevice = false;
+                    } else if (inMatchingDevice && cols[0] == "1" && cols.size() >= 4) {
+                        byte lid = static_cast<byte>(std::atoi(cols[1].c_str()));
+                        bool dup = std::any_of(dev.lights.begin(), dev.lights.end(),
+                            [lid](const AlienFX_SDK::Afx_light& x) { return x.lightid == lid; });
+                        if (dup) continue;
 
-                            AlienFX_SDK::Afx_light l{};
-                            l.lightid = lid;
-                            l.data = static_cast<DWORD>(std::strtoul(cols[2].c_str(), nullptr, 10));
-                            l.name = cols[3];
-                            if (isDarfonKeyboard) {
-                                for (const auto& dk : darfonTemplate) {
-                                    if (dk.lightid == l.lightid) {
-                                        if (l.scancode == 0) l.scancode = dk.scancode;
-                                        if (l.name.empty() || l.name.rfind("Light ", 0) == 0) l.name = dk.name;
-                                        break;
-                                    }
+                        AlienFX_SDK::Afx_light l{};
+                        l.lightid = lid;
+                        l.data = static_cast<DWORD>(std::strtoul(cols[2].c_str(), nullptr, 10));
+                        l.name = cols[3];
+                        if (isDarfonKeyboard) {
+                            for (const auto& dk : darfonTemplate) {
+                                if (dk.lightid == l.lightid) {
+                                    if (l.scancode == 0) l.scancode = dk.scancode;
+                                    if (l.name.empty() || l.name.rfind("Light ", 0) == 0) l.name = dk.name;
+                                    break;
                                 }
                             }
-                            dev.lights.push_back(l);
-                            anyAdded = true;
                         }
+                        dev.lights.push_back(l);
+                        anyAdded = true;
                     }
                 }
             }
@@ -646,10 +774,33 @@ static void ShowMainWindow(HWND hwnd) {
 }
 
 static void ShowTrayMenu(HWND hwnd) {
+    if (g_telemetryBatteryWakeEvent) {
+        SetEvent(g_telemetryBatteryWakeEvent);
+    }
+    UpdateTrayIconAndTooltip(false);
+
     POINT pt{};
     GetCursorPos(&pt);
     HMENU hMenu = CreatePopupMenu();
     AppendMenuW(hMenu, MF_STRING, IDM_TRAY_OPEN, L"Open AlienCockpit");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+
+    auto batts = GetBatteriesForTray();
+    AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_HEADER, L"Battery Status");
+    if (batts.empty()) {
+        AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_BASE, L"  No battery devices detected");
+    } else {
+        for (size_t i = 0; i < batts.size() && i < 16; ++i) {
+            const auto& b = batts[i];
+            std::wstring label = Utf8ToWide(b.name.empty() ? (b.type == "system" ? "System Battery" : "Wireless Device") : b.name);
+            std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
+            std::wstring suffix;
+            if (b.charging) suffix = L" (Charging)";
+            else if (b.acOnline && b.type == "system") suffix = L" (Plugged In)";
+            std::wstring entry = L"  " + label + L": " + pctStr + suffix;
+            AppendMenuW(hMenu, MF_STRING, IDM_TRAY_BATT_BASE + static_cast<UINT_PTR>(i), entry.c_str());
+        }
+    }
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     if (conf) {
@@ -697,9 +848,10 @@ static void InitWebView(HWND hwnd) {
                     }
                     return result;
                 }
+                ComPtr<ICoreWebView2Environment> envPtr(env);
                 HRESULT hrCtrl = env->CreateCoreWebView2Controller(hwnd,
                     Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                        [hwnd](HRESULT res, ICoreWebView2Controller* controller) -> HRESULT {
+                        [hwnd, envPtr](HRESULT res, ICoreWebView2Controller* controller) -> HRESULT {
                             g_webviewInitializing = false;
                             if (FAILED(res) || !controller || g_exiting.load(std::memory_order_acquire) || !IsWindow(hwnd)) {
                                 if (controller) controller->Close();
@@ -735,13 +887,68 @@ static void InitWebView(HWND hwnd) {
                                 }
                             }
 
-                            // Map virtual host to local ui/ directory
-                            ComPtr<ICoreWebView2_3> wv3;
-                            if (SUCCEEDED(g_webview.As(&wv3))) {
-                                std::wstring uiDir = GetExeDirectory() + L"\\ui";
-                                wv3->SetVirtualHostNameToFolderMapping(
-                                    L"aliencockpit.local", uiDir.c_str(),
-                                    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+                            // Serve UI directly from embedded RCDATA resources (or external ui/ folder if present for dev override)
+                            std::wstring uiDir = GetExeDirectory() + L"\\ui";
+                            std::wstring externalIndex = uiDir + L"\\index.html";
+                            if (PathFileExistsW(externalIndex.c_str()) != FALSE) {
+                                ComPtr<ICoreWebView2_3> wv3;
+                                if (SUCCEEDED(g_webview.As(&wv3))) {
+                                    wv3->SetVirtualHostNameToFolderMapping(
+                                        L"aliencockpit.local", uiDir.c_str(),
+                                        COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW);
+                                }
+                            } else {
+                                g_webview->AddWebResourceRequestedFilter(
+                                    L"https://aliencockpit.local/*",
+                                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+                                g_webview->add_WebResourceRequested(
+                                    Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+                                        [envPtr](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                                            if (!args || !envPtr) return S_OK;
+                                            ComPtr<ICoreWebView2WebResourceRequest> req;
+                                            if (FAILED(args->get_Request(&req)) || !req) return S_OK;
+                                            LPWSTR uriRaw = nullptr;
+                                            if (FAILED(req->get_Uri(&uriRaw)) || !uriRaw) return S_OK;
+                                            std::wstring uri(uriRaw);
+                                            CoTaskMemFree(uriRaw);
+
+                                            static const std::wstring kPrefix = L"https://aliencockpit.local";
+                                            if (uri.size() < kPrefix.size() ||
+                                                _wcsnicmp(uri.c_str(), kPrefix.c_str(), kPrefix.size()) != 0) {
+                                                return S_OK;
+                                            }
+                                            std::wstring path = uri.substr(kPrefix.size());
+                                            size_t qPos = path.find_first_of(L"?#");
+                                            if (qPos != std::wstring::npos) {
+                                                path = path.substr(0, qPos);
+                                            }
+
+                                            UINT resId = 0;
+                                            const wchar_t* mime = nullptr;
+                                            const BYTE* data = nullptr;
+                                            DWORD size = 0;
+                                            if (ResolveEmbeddedUiResource(path, resId, mime) &&
+                                                LoadEmbeddedResource(resId, data, size)) {
+                                                ComPtr<IStream> stream;
+                                                stream.Attach(SHCreateMemStream(data, size));
+                                                if (stream) {
+                                                    std::wstring headers = std::wstring(L"Content-Type: ") + mime +
+                                                        L"\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *";
+                                                    ComPtr<ICoreWebView2WebResourceResponse> response;
+                                                    if (SUCCEEDED(envPtr->CreateWebResourceResponse(
+                                                            stream.Get(), 200, L"OK", headers.c_str(), &response)) && response) {
+                                                        args->put_Response(response.Get());
+                                                    }
+                                                }
+                                            } else {
+                                                ComPtr<ICoreWebView2WebResourceResponse> response;
+                                                if (SUCCEEDED(envPtr->CreateWebResourceResponse(
+                                                        nullptr, 404, L"Not Found", L"Content-Type: text/plain", &response)) && response) {
+                                                    args->put_Response(response.Get());
+                                                }
+                                            }
+                                            return S_OK;
+                                        }).Get(), nullptr);
                             }
 
                             g_webview->add_WebMessageReceived(
@@ -786,6 +993,11 @@ static void InitWebView(HWND hwnd) {
                                                 UpdateTrayIconAndTooltip(false);
                                             }
                                             PostJsonToUI(resp);
+                                            if (!g_pendingNavigateTab.empty() && jsonStr.find("\"getState\"") != std::string::npos) {
+                                                std::string navMsg = "{\"type\":\"navigate\",\"tab\":\"" + g_pendingNavigateTab + "\"}";
+                                                g_pendingNavigateTab.clear();
+                                                PostJsonToUI(navMsg);
+                                            }
                                         }
                                         return S_OK;
                                     }).Get(), nullptr);
@@ -992,6 +1204,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             ShowMainWindow(hwnd);
         } else if (lParam == WM_RBUTTONUP) {
             ShowTrayMenu(hwnd);
+        } else if (lParam == WM_MOUSEMOVE) {
+            static ULONGLONG s_lastHoverSync = 0;
+            ULONGLONG now = GetTickCount64();
+            if (now - s_lastHoverSync >= 3000) {
+                s_lastHoverSync = now;
+                UpdateTrayIconAndTooltip(true);
+            }
         }
         return 0;
 
@@ -999,6 +1218,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         UINT id = LOWORD(wParam);
         if (id == IDM_TRAY_OPEN) {
             ShowMainWindow(hwnd);
+        } else if (id >= IDM_TRAY_BATT_BASE && id < IDM_TRAY_BATT_BASE + 16) {
+            g_pendingNavigateTab = "battery";
+            ShowMainWindow(hwnd);
+            if (g_webview) {
+                PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"battery\"}");
+                g_pendingNavigateTab.clear();
+            }
         } else if (id == IDM_TRAY_LIGHTS && conf && fxhl) {
             conf->lightsOn = conf->lightsOn ? 0 : 1;
             fxhl->SetState(true);
@@ -1141,7 +1367,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
-    wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_ALIENCOCKPIT));
+    wc.hIcon = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_ALIENCOCKPIT), IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInstance, MAKEINTRESOURCEW(IDI_ALIENCOCKPIT), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(RGB(5, 7, 13));
     wc.lpszClassName = L"AlienCockpitWindowClass";

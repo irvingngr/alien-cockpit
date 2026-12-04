@@ -80,6 +80,9 @@ if (hasWebView) {
       applyFullState(data);
     } else if (data.type === 'telemetry') {
       applyTelemetry(data);
+    } else if (data.type === 'navigate' && typeof data.tab === 'string') {
+      const targetBtn = document.querySelector(`.nav-item[data-tab="${data.tab}"]`);
+      if (targetBtn) targetBtn.click();
     } else if (Array.isArray(data.controllers) || data.wmi) {
       if (typeof renderHardwareDiagnostics === 'function') {
         renderHardwareDiagnostics(data);
