@@ -96,14 +96,14 @@
     {
       id: 'system',
       src: 'assets/screenshots/system-boot.png',
-      tab: { en: 'System & Boot', es: 'Sistema e Inicio' },
+      tab: { en: 'System', es: 'Sistema' },
       title: {
-        en: 'Windows 11 Integration & Automation',
-        es: 'Integración con Windows 11 y Automatización'
+        en: 'System — Windows 11 Integration & Automation',
+        es: 'Sistema — Integración con Windows 11 y Automatización'
       },
       desc: {
-        en: 'Launch minimized to tray on Windows startup, auto-elevate for BIOS fan control, customize startup keyboard intro animations, enable low-battery matrix alerts, and configure battery lighting rules.',
-        es: 'Inicia minimizado en el tray con Windows, eleva permisos automáticamente para control de ventiladores BIOS, configura animaciones de arranque, alertas de batería baja y reglas de ahorro.'
+        en: 'Launch minimized to tray on Windows startup, auto-elevate for BIOS fan control, force-remap the Copilot (CP) key to any executable, customize startup animations, and configure battery rules.',
+        es: 'Inicia minimizado en el tray con Windows, eleva permisos para control BIOS, remapea la tecla Copilot (CP) a cualquier ejecutable, personaliza animaciones de arranque y configura reglas de energía.'
       }
     }
   ];
@@ -185,7 +185,7 @@
       step2Title: 'Run directly anywhere',
       step2Desc: 'Place the single .exe in any folder and launch it. All interface assets and device mappings are compiled inside.',
       step3Title: 'Optional BIOS fan elevation',
-      step3Desc: 'Enable “Always Run as Administrator” in System & Boot for automatic elevated ACPI BIOS fan curve control.',
+      step3Desc: 'Enable “Always Run as Administrator” in System for automatic elevated ACPI BIOS fan curve control.',
       bottomDownloadBtn: 'Download Latest Release',
       bottomKofiBtn: 'Support on Ko-fi',
       allReleasesBtn: 'All Releases',
@@ -269,7 +269,7 @@
       step2Title: 'Ejecútalo en cualquier carpeta',
       step2Desc: 'Guarda el único archivo .exe donde prefieras y ábrelo. Toda la interfaz y mapeos están integrados adentro.',
       step3Title: 'Control opcional de ventiladores BIOS',
-      step3Desc: 'Activa “Always Run as Administrator” en System & Boot para controlar curvas ACPI BIOS automáticamente.',
+      step3Desc: 'Activa “Always Run as Administrator” en System para controlar curvas ACPI BIOS automáticamente.',
       bottomDownloadBtn: 'Descargar Última Versión',
       bottomKofiBtn: 'Apoyar en Ko-fi',
       allReleasesBtn: 'Todas las Versiones',

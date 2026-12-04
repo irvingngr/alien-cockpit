@@ -4,7 +4,7 @@
 #include <string>
 
 // Single source of truth for Alien Cockpit version
-#define ALIENCOCKPIT_VERSION "1.0.19"
+#define ALIENCOCKPIT_VERSION "1.0.20"
 
 struct UpdateCheckResult {
     bool ok = false;

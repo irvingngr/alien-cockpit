@@ -58,7 +58,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -80,7 +80,7 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>

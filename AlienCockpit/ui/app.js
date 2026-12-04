@@ -2595,6 +2595,16 @@ function applyFullState(data) {
     document.getElementById('set-fan-control').checked = !!data.settings.fanControl;
     document.getElementById('set-off-battery').checked = !!data.settings.offOnBattery;
     document.getElementById('set-dim-battery').checked = !!data.settings.dimmedBatt;
+    const setCpRemap = document.getElementById('set-copilot-remap');
+    if (setCpRemap) setCpRemap.checked = !!data.settings.copilotRemap;
+    const setCpPath = document.getElementById('set-copilot-path');
+    if (setCpPath && document.activeElement !== setCpPath && data.settings.copilotAppPath !== undefined) {
+      setCpPath.value = data.settings.copilotAppPath || '';
+    }
+    const setCpArgs = document.getElementById('set-copilot-args');
+    if (setCpArgs && document.activeElement !== setCpArgs && data.settings.copilotAppArgs !== undefined) {
+      setCpArgs.value = data.settings.copilotAppArgs || '';
+    }
   }
 
   if (Array.isArray(data.fanCurves) && data.fanCurves.length > 0 && Array.isArray(data.fanCurves[0].points) && data.fanCurves[0].points.length > 0) {
@@ -3026,6 +3036,62 @@ function initMiscActions() {
     });
   }
 
+  const linkAppWebsite = document.getElementById('link-app-website');
+  if (linkAppWebsite) {
+    linkAppWebsite.addEventListener('click', (e) => {
+      e.preventDefault();
+      sendCommand({ cmd: 'openExternalUrl', url: 'https://irvingngr.github.io/alien-cockpit/' });
+    });
+  }
+
+  const linkAppRepo = document.getElementById('link-app-repo');
+  if (linkAppRepo) {
+    linkAppRepo.addEventListener('click', (e) => {
+      e.preventDefault();
+      sendCommand({ cmd: 'openExternalUrl', url: 'https://github.com/irvingngr/alien-cockpit' });
+    });
+  }
+
+  const setCpPath = document.getElementById('set-copilot-path');
+  const setCpArgs = document.getElementById('set-copilot-args');
+  const saveCopilotInputs = () => {
+    const p = setCpPath ? setCpPath.value.trim() : '';
+    const a = setCpArgs ? setCpArgs.value.trim() : '';
+    sendCommand({ cmd: 'setSettings', copilotAppPath: p, copilotAppArgs: a });
+  };
+  if (setCpPath) {
+    setCpPath.addEventListener('change', saveCopilotInputs);
+    setCpPath.addEventListener('blur', saveCopilotInputs);
+  }
+  if (setCpArgs) {
+    setCpArgs.addEventListener('change', saveCopilotInputs);
+    setCpArgs.addEventListener('blur', saveCopilotInputs);
+  }
+  const btnBrowseCopilot = document.getElementById('btn-browse-copilot');
+  if (btnBrowseCopilot) {
+    btnBrowseCopilot.addEventListener('click', () => {
+      sendCommand({ cmd: 'browseCopilotExe' });
+    });
+  }
+  const btnTestCopilot = document.getElementById('btn-test-copilot');
+  if (btnTestCopilot) {
+    btnTestCopilot.addEventListener('click', () => {
+      saveCopilotInputs();
+      window.setTimeout(() => sendCommand({ cmd: 'testCopilotKey' }), 60);
+    });
+  }
+  document.querySelectorAll('.copilot-preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.cpPath || '';
+      const a = btn.dataset.cpArgs || '';
+      if (setCpPath) setCpPath.value = p;
+      if (setCpArgs) setCpArgs.value = a;
+      const setCpRemap = document.getElementById('set-copilot-remap');
+      if (setCpRemap) setCpRemap.checked = true;
+      sendCommand({ cmd: 'setSettings', copilotRemap: true, copilotAppPath: p, copilotAppArgs: a });
+    });
+  });
+
   const btnNavUpdate = document.getElementById('btn-nav-update');
   if (btnNavUpdate) {
     btnNavUpdate.addEventListener('click', triggerUpdaterAction);
@@ -3050,7 +3116,8 @@ function initMiscActions() {
     'set-gamma': 'gammaCorrection',
     'set-fan-control': 'fanControl',
     'set-off-battery': 'offOnBattery',
-    'set-dim-battery': 'dimmedBatt'
+    'set-dim-battery': 'dimmedBatt',
+    'set-copilot-remap': 'copilotRemap'
   };
 
   Object.entries(settingMap).forEach(([elId, key]) => {

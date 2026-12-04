@@ -207,6 +207,7 @@ void ConfigHandler::Load() {
 	GetReg("TouchpadAlwaysOn", &touchpadAlwaysOn, 0);
 	GetReg("TouchpadTimeout", &touchpadTimeout, 10);
 	GetReg("LowBatteryAlert", &lowBatteryAlert, 1);
+	GetReg("CopilotRemap", &copilotRemap, 0);
 
 	{
 		char introBuf[64]{};
@@ -216,6 +217,23 @@ void ConfigHandler::Load() {
 			if (introText.size() > 10) introText.resize(10);
 		} else {
 			introText = "COCKPIT";
+		}
+	}
+
+	{
+		char cpPathBuf[1024]{};
+		DWORD cpPathSize = sizeof(cpPathBuf);
+		if (RegGetValueA(hKeyMain, NULL, "CopilotAppPath", RRF_RT_REG_SZ, NULL, cpPathBuf, &cpPathSize) == ERROR_SUCCESS && cpPathBuf[0]) {
+			copilotAppPath = cpPathBuf;
+		} else {
+			copilotAppPath.clear();
+		}
+		char cpArgsBuf[512]{};
+		DWORD cpArgsSize = sizeof(cpArgsBuf);
+		if (RegGetValueA(hKeyMain, NULL, "CopilotAppArgs", RRF_RT_REG_SZ, NULL, cpArgsBuf, &cpArgsSize) == ERROR_SUCCESS && cpArgsBuf[0]) {
+			copilotAppArgs = cpArgsBuf;
+		} else {
+			copilotAppArgs.clear();
 		}
 	}
 
@@ -443,8 +461,11 @@ void ConfigHandler::Save() {
 	SetReg("TouchpadAlwaysOn", touchpadAlwaysOn);
 	SetReg("TouchpadTimeout", touchpadTimeout);
 	SetReg("LowBatteryAlert", lowBatteryAlert);
+	SetReg("CopilotRemap", copilotRemap);
 	RegSetValueExA(hKeyMain, "IntroText", 0, REG_SZ, (const BYTE*)introText.c_str(), (DWORD)(introText.size() + 1));
 	RegSetValueExA(hKeyMain, "FavoriteColors", 0, REG_SZ, (const BYTE*)favoriteColors.c_str(), (DWORD)(favoriteColors.size() + 1));
+	RegSetValueExA(hKeyMain, "CopilotAppPath", 0, REG_SZ, (const BYTE*)copilotAppPath.c_str(), (DWORD)(copilotAppPath.size() + 1));
+	RegSetValueExA(hKeyMain, "CopilotAppArgs", 0, REG_SZ, (const BYTE*)copilotAppArgs.c_str(), (DWORD)(copilotAppArgs.size() + 1));
 
 	RegSetValueEx(hKeyMain, TEXT("CustomColors"), 0, REG_BINARY, (BYTE*)customColors, sizeof(DWORD) * 16);
 

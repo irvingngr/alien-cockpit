@@ -539,6 +539,9 @@ std::string CockpitBridge::BuildFullStateJson() {
     settings["touchpadAlwaysOn"] = (conf->touchpadAlwaysOn != 0);
     settings["touchpadTimeout"] = static_cast<int>(conf->touchpadTimeout);
     settings["lowBatteryAlert"] = (conf->lowBatteryAlert != 0);
+    settings["copilotRemap"] = (conf->copilotRemap != 0);
+    settings["copilotAppPath"] = conf->copilotAppPath;
+    settings["copilotAppArgs"] = conf->copilotAppArgs;
     settings["isAdmin"] = (IsUserAnAdmin() != FALSE);
     {
         SimpleJson::Value favs = SimpleJson::Value::Array();
@@ -1893,6 +1896,18 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
         }
         if (msg.has("wavesBrightness")) conf->wavesBrightness = static_cast<DWORD>(std::clamp(msg.get("wavesBrightness").asInt(100), 10, 100));
         if (msg.has("lowBatteryAlert")) conf->lowBatteryAlert = msg.get("lowBatteryAlert").asBool(true) ? 1 : 0;
+        if (msg.has("copilotRemap")) conf->copilotRemap = msg.get("copilotRemap").asBool(false) ? 1 : 0;
+        if (msg.has("copilotAppPath")) {
+            std::string p = TrimWhitespace(msg.get("copilotAppPath").asString());
+            if (p.size() >= 2 && p.front() == '"' && p.back() == '"') p = p.substr(1, p.size() - 2);
+            if (p.size() > 1000) p.resize(1000);
+            conf->copilotAppPath = p;
+        }
+        if (msg.has("copilotAppArgs")) {
+            std::string a = TrimWhitespace(msg.get("copilotAppArgs").asString());
+            if (a.size() > 500) a.resize(500);
+            conf->copilotAppArgs = a;
+        }
         if (msg.has("gammaCorrection")) conf->gammaCorrection = msg.get("gammaCorrection").asBool(true) ? 1 : 0;
         if (msg.has("enableProfSwitch")) conf->enableProfSwitch = msg.get("enableProfSwitch").asBool(true) ? 1 : 0;
         if (msg.has("enableEffects")) conf->enableEffects = msg.get("enableEffects").asBool(true) ? 1 : 0;

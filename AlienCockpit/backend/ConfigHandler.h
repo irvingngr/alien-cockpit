@@ -209,9 +209,12 @@ public:
 	DWORD touchpadAlwaysOn;
 	DWORD touchpadTimeout;
 	DWORD lowBatteryAlert;
+	DWORD copilotRemap;
 
 	string introText;
 	string favoriteColors;
+	string copilotAppPath;
+	string copilotAppArgs;
 
 	COLORREF customColors[16];
 

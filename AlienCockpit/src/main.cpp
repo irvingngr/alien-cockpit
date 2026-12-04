@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <commdlg.h>
 #include <wrl.h>
 #include <WebView2.h>
 #include <string>
@@ -28,6 +29,7 @@
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "comdlg32.lib")
 
 using namespace Microsoft::WRL;
 
@@ -66,6 +68,9 @@ static const UINT WM_APP_WINDOW_DRAG = WM_APP + 10;
 static const UINT WM_APP_SYNC_TRAY = WM_APP + 11;
 static const UINT WM_APP_POST_UI_JSON = WM_APP + 12;
 static const UINT WM_APP_EXIT_FOR_UPDATE = WM_APP + 13;
+static const UINT WM_APP_LAUNCH_COPILOT_APP = WM_APP + 14;
+static const UINT WM_APP_BROWSE_COPILOT_EXE = WM_APP + 15;
+static const ULONG_PTR kCopilotMaskTag = 0x43504D4B;
 static UINT g_wmTaskbarCreated = 0;
 static UINT g_wmShowMainWindow = 0;
 static std::atomic<bool> g_exiting{ false };
@@ -178,11 +183,56 @@ static DWORD WINAPI TelemetryWorkerProc(LPVOID) {
 }
 
 static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
-    if (nCode == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
-        if (CockpitBridge::IsWavesModeActive()) {
-            const KBDLLHOOKSTRUCT* kbd = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-            if (kbd) {
+    if (nCode == HC_ACTION) {
+        const KBDLLHOOKSTRUCT* kbd = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
+        if (kbd && kbd->dwExtraInfo != kCopilotMaskTag) {
+            const bool isKeyDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+            const bool isKeyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+
+            if (isKeyDown && CockpitBridge::IsWavesModeActive()) {
                 CockpitBridge::NotifyKeyPress(kbd->vkCode);
+            }
+
+            if (conf && conf->copilotRemap && !conf->copilotAppPath.empty()) {
+                static bool s_copilotConsumed = false;
+                static ULONGLONG s_lastCopilotLaunch = 0;
+
+                const bool isCopilotVk = (kbd->vkCode == VK_F23 || kbd->vkCode == 0xC7);
+                if (isCopilotVk) {
+                    const bool winDown = ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) ||
+                                         ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
+                    const bool shiftDown = ((GetAsyncKeyState(VK_LSHIFT) & 0x8000) != 0) ||
+                                           ((GetAsyncKeyState(VK_RSHIFT) & 0x8000) != 0);
+                    const bool matchesChord = (kbd->vkCode == 0xC7) || (winDown && shiftDown) || (kbd->scanCode == 0x6E && (winDown || shiftDown));
+
+                    if (isKeyDown && matchesChord) {
+                        s_copilotConsumed = true;
+                        // Mask LWin release so Windows never flashes the Start Menu
+                        if (winDown) {
+                            INPUT mask[2]{};
+                            mask[0].type = INPUT_KEYBOARD;
+                            mask[0].ki.wVk = 0xE8;
+                            mask[0].ki.dwExtraInfo = kCopilotMaskTag;
+                            mask[1].type = INPUT_KEYBOARD;
+                            mask[1].ki.wVk = 0xE8;
+                            mask[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                            mask[1].ki.dwExtraInfo = kCopilotMaskTag;
+                            SendInput(2, mask, sizeof(INPUT));
+                        }
+                        ULONGLONG now = GetTickCount64();
+                        if (now - s_lastCopilotLaunch >= 400) {
+                            s_lastCopilotLaunch = now;
+                            if (mDlg && !g_exiting.load(std::memory_order_acquire)) {
+                                PostMessageW(mDlg, WM_APP_LAUNCH_COPILOT_APP, 0, 0);
+                            }
+                        }
+                        return 1;
+                    }
+                    if (isKeyUp && s_copilotConsumed) {
+                        s_copilotConsumed = false;
+                        return 1;
+                    }
+                }
             }
         }
     }
@@ -843,6 +893,63 @@ static void PostUiJsonFromAnyThread(const std::string& json) {
     }
 }
 
+static void LaunchCopilotTarget(HWND hwnd) {
+    if (!conf || conf->copilotAppPath.empty()) return;
+    if (conf->copilotAppPath == "@cockpit") {
+        ShowMainWindow(hwnd);
+        return;
+    }
+    std::wstring rawPath = Utf8ToWide(conf->copilotAppPath);
+    if (rawPath.empty()) return;
+
+    wchar_t expanded[1024]{};
+    DWORD expLen = ExpandEnvironmentStringsW(rawPath.c_str(), expanded, static_cast<DWORD>(sizeof(expanded) / sizeof(expanded[0])));
+    std::wstring targetPath = (expLen > 0 && expLen < sizeof(expanded) / sizeof(expanded[0])) ? std::wstring(expanded) : rawPath;
+
+    std::wstring workDir;
+    if (targetPath.size() < MAX_PATH && PathFileExistsW(targetPath.c_str())) {
+        wchar_t dirBuf[MAX_PATH]{};
+        wcsncpy_s(dirBuf, targetPath.c_str(), _TRUNCATE);
+        PathRemoveFileSpecW(dirBuf);
+        workDir = dirBuf;
+    }
+
+    std::wstring argsW = Utf8ToWide(conf->copilotAppArgs);
+    AllowSetForegroundWindow(ASFW_ANY);
+    ShellExecuteW(
+        nullptr,
+        L"open",
+        targetPath.c_str(),
+        argsW.empty() ? nullptr : argsW.c_str(),
+        workDir.empty() ? nullptr : workDir.c_str(),
+        SW_SHOWNORMAL);
+}
+
+static void BrowseCopilotExecutable(HWND hwnd) {
+    wchar_t fileBuf[MAX_PATH * 2]{};
+    if (conf && !conf->copilotAppPath.empty() && conf->copilotAppPath != "@cockpit") {
+        std::wstring cur = Utf8ToWide(conf->copilotAppPath);
+        if (PathFileExistsW(cur.c_str())) {
+            wcsncpy_s(fileBuf, cur.c_str(), _TRUNCATE);
+        }
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(OPENFILENAMEW);
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFilter = L"Applications (*.exe;*.lnk;*.bat;*.cmd)\0*.exe;*.lnk;*.bat;*.cmd\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = static_cast<DWORD>(sizeof(fileBuf) / sizeof(fileBuf[0]));
+    ofn.lpstrTitle = L"Select Executable for Copilot (CP) Key";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+    if (GetOpenFileNameW(&ofn) && fileBuf[0] != L'\0' && conf) {
+        conf->copilotAppPath = WideToUtf8(fileBuf);
+        conf->copilotRemap = 1;
+        conf->Save();
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    }
+}
+
 static void InitWebView(HWND hwnd) {
     if (g_webviewInitializing || g_webviewController || !hwnd || g_exiting.load(std::memory_order_acquire)) {
         return;
@@ -1012,6 +1119,14 @@ static void InitWebView(HWND hwnd) {
                                                             PostMessageW(hwnd, WM_APP_EXIT_FOR_UPDATE, 0, 0);
                                                         }
                                                     });
+                                                return S_OK;
+                                            }
+                                            if (jsonStr.find("\"browseCopilotExe\"") != std::string::npos) {
+                                                PostMessageW(hwnd, WM_APP_BROWSE_COPILOT_EXE, 0, 0);
+                                                return S_OK;
+                                            }
+                                            if (jsonStr.find("\"testCopilotKey\"") != std::string::npos) {
+                                                PostMessageW(hwnd, WM_APP_LAUNCH_COPILOT_APP, 0, 0);
                                                 return S_OK;
                                             }
                                             std::string resp = CockpitBridge::HandleMessage(jsonStr);
@@ -1185,6 +1300,14 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_APP_EXIT_FOR_UPDATE:
         g_exiting.store(true, std::memory_order_release);
         DestroyWindow(hwnd);
+        return 0;
+
+    case WM_APP_LAUNCH_COPILOT_APP:
+        LaunchCopilotTarget(hwnd);
+        return 0;
+
+    case WM_APP_BROWSE_COPILOT_EXE:
+        BrowseCopilotExecutable(hwnd);
         return 0;
 
     case WM_CLOSE:
