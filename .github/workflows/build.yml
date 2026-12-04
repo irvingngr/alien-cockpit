@@ -37,9 +37,10 @@ jobs:
           /m
 
       - name: Package standalone AlienCockpit executable
+        shell: pwsh
         run: |
-          mkdir dist
-          copy /Y x64\Release\AlienCockpit.exe dist\AlienCockpit.exe
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Path x64\Release\AlienCockpit.exe -Destination dist\AlienCockpit.exe -Force
 
       - name: Create Release Zip
         if: startsWith(github.ref, 'refs/tags/v')
