@@ -390,8 +390,16 @@ bool SpawnUpdaterScript(
     ps << L"}\r\n";
     ps << L"if ($replaced) {\r\n";
     ps << L"  try { Remove-Item -LiteralPath $oldPath -Force -ErrorAction SilentlyContinue } catch {}\r\n";
-    ps << L"  $workDir = Split-Path -LiteralPath $exePath -Parent\r\n";
-    ps << L"  Start-Process -FilePath $exePath -ArgumentList '--relaunch' -WorkingDirectory $workDir\r\n";
+    ps << L"  $workDir = [System.IO.Path]::GetDirectoryName($exePath)\r\n";
+    ps << L"  try {\r\n";
+    ps << L"    if ($workDir) {\r\n";
+    ps << L"      Start-Process -FilePath $exePath -ArgumentList '--relaunch' -WorkingDirectory $workDir -WindowStyle Normal\r\n";
+    ps << L"    } else {\r\n";
+    ps << L"      Start-Process -FilePath $exePath -ArgumentList '--relaunch' -WindowStyle Normal\r\n";
+    ps << L"    }\r\n";
+    ps << L"  } catch {\r\n";
+    ps << L"    try { Start-Process -FilePath $exePath } catch {}\r\n";
+    ps << L"  }\r\n";
     ps << L"} else {\r\n";
     ps << L"  if ((-not (Test-Path -LiteralPath $exePath)) -and (Test-Path -LiteralPath $oldPath)) {\r\n";
     ps << L"    try { Move-Item -LiteralPath $oldPath -Destination $exePath -Force -ErrorAction SilentlyContinue } catch {}\r\n";
