@@ -14,6 +14,7 @@
 #include "../backend/FXHelper.h"
 #include "../backend/EventHandler.h"
 #include "../backend/CockpitBridge.h"
+#include "../backend/AppUpdater.h"
 #include "../backend/BatteryMonitor.h"
 #include "../backend/PerformanceMonitor.h"
 #include "../backend/StartupManager.h"
@@ -63,6 +64,8 @@ static const UINT_PTR TIMER_EFFECTS = 2;
 static const UINT_PTR TIMER_TRAY_RETRY = 3;
 static const UINT WM_APP_WINDOW_DRAG = WM_APP + 10;
 static const UINT WM_APP_SYNC_TRAY = WM_APP + 11;
+static const UINT WM_APP_POST_UI_JSON = WM_APP + 12;
+static const UINT WM_APP_EXIT_FOR_UPDATE = WM_APP + 13;
 static UINT g_wmTaskbarCreated = 0;
 static UINT g_wmShowMainWindow = 0;
 static std::atomic<bool> g_exiting{ false };
@@ -832,6 +835,14 @@ static void PostJsonToUI(const std::string& json) {
     }
 }
 
+static void PostUiJsonFromAnyThread(const std::string& json) {
+    if (!mDlg || g_exiting.load(std::memory_order_acquire)) return;
+    auto* payload = new std::string(json);
+    if (!PostMessageW(mDlg, WM_APP_POST_UI_JSON, 0, reinterpret_cast<LPARAM>(payload))) {
+        delete payload;
+    }
+}
+
 static void InitWebView(HWND hwnd) {
     if (g_webviewInitializing || g_webviewController || !hwnd || g_exiting.load(std::memory_order_acquire)) {
         return;
@@ -978,6 +989,29 @@ static void InitWebView(HWND hwnd) {
                                             }
                                             if (jsonStr.find("\"restartAsAdmin\"") != std::string::npos) {
                                                 RelaunchAsAdmin(hwnd, false);
+                                                return S_OK;
+                                            }
+                                            if (jsonStr.find("\"checkUpdate\"") != std::string::npos) {
+                                                SimpleJson::Value req = SimpleJson::parse(jsonStr);
+                                                bool silent = req.get("silent").asBool(false);
+                                                AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, silent);
+                                                return S_OK;
+                                            }
+                                            if (jsonStr.find("\"installUpdate\"") != std::string::npos) {
+                                                SimpleJson::Value req = SimpleJson::parse(jsonStr);
+                                                std::string dlUrl = req.get("downloadUrl").asString();
+                                                std::uint64_t expectedSz = static_cast<std::uint64_t>(req.get("assetSize").asDouble(0.0));
+                                                std::string targetVer = req.get("latestVersion").asString();
+                                                AppUpdater::DownloadAndApplyAsync(
+                                                    dlUrl,
+                                                    expectedSz,
+                                                    targetVer,
+                                                    PostUiJsonFromAnyThread,
+                                                    [hwnd]() {
+                                                        if (IsWindow(hwnd)) {
+                                                            PostMessageW(hwnd, WM_APP_EXIT_FOR_UPDATE, 0, 0);
+                                                        }
+                                                    });
                                                 return S_OK;
                                             }
                                             std::string resp = CockpitBridge::HandleMessage(jsonStr);
@@ -1139,6 +1173,20 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         UpdateTrayIconAndTooltip(false);
         return 0;
 
+    case WM_APP_POST_UI_JSON: {
+        auto* payload = reinterpret_cast<std::string*>(lParam);
+        if (payload) {
+            PostJsonToUI(*payload);
+            delete payload;
+        }
+        return 0;
+    }
+
+    case WM_APP_EXIT_FOR_UPDATE:
+        g_exiting.store(true, std::memory_order_release);
+        DestroyWindow(hwnd);
+        return 0;
+
     case WM_CLOSE:
         // Minimize to tray instead of quitting
         HideMainWindow(hwnd);
@@ -1277,6 +1325,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     if (!exeDir.empty()) {
         SetCurrentDirectoryW(exeDir.c_str());
     }
+    AppUpdater::CleanupResidualFiles();
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_wmShowMainWindow = RegisterWindowMessageW(L"AlienCockpit_ShowMainWindow");

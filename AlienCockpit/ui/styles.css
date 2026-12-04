@@ -337,6 +337,126 @@ html, body {
   box-shadow: 0 0 8px var(--emerald);
 }
 
+.nav-update-btn {
+  margin-top: 6px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.nav-update-btn:hover:not(:disabled) {
+  background: rgba(0, 240, 255, 0.12);
+  border-color: rgba(0, 240, 255, 0.45);
+  color: #ffffff;
+}
+
+.nav-update-btn.has-update {
+  background: rgba(0, 255, 157, 0.14);
+  border-color: rgba(0, 255, 157, 0.52);
+  color: var(--emerald);
+}
+
+.nav-update-btn.has-update:hover:not(:disabled) {
+  background: rgba(0, 255, 157, 0.24);
+  border-color: var(--emerald);
+  color: #ffffff;
+}
+
+.nav-update-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.btn-update-app {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cyan);
+  background: rgba(0, 240, 255, 0.1);
+  border: 1px solid rgba(0, 240, 255, 0.34);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.btn-update-app:hover:not(:disabled) {
+  background: rgba(0, 240, 255, 0.2);
+  border-color: rgba(0, 240, 255, 0.65);
+  color: #ffffff;
+}
+
+.btn-update-app.has-update {
+  color: #05070d;
+  background: var(--emerald);
+  border-color: var(--emerald);
+}
+
+.btn-update-app.has-update:hover:not(:disabled) {
+  background: #33ffb0;
+  color: #05070d;
+}
+
+.btn-update-app:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.update-status-row {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.update-status-msg {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.update-status-msg.ok {
+  color: var(--emerald);
+}
+
+.update-status-msg.err {
+  color: var(--crimson);
+}
+
+.update-progress-wrap {
+  width: 100%;
+  max-width: 280px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  display: none;
+}
+
+.update-progress-wrap.visible {
+  display: block;
+}
+
+.update-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--cyan), var(--emerald));
+  transition: width 0.15s ease;
+}
+
 /* Main Viewport */
 .viewport {
   flex: 1;

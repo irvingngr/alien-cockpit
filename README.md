@@ -57,6 +57,7 @@ You do **not** need Visual Studio or any compiler to use Alien Cockpit:
 ## Key Features
 
 - **Single-File Portable Executable**: Native C++20 core with embedded WebView2 UI assets and device mappings — zero loose folders, minimal memory footprint, and near-0% idle CPU.
+- **1-Click Automatic GitHub Updater**: Built-in WinHTTP updater checks GitHub Releases automatically, downloads and verifies the new standalone `AlienCockpit.exe`, replaces the binary in-place from your current folder, and relaunches seamlessly.
 - **System Tray Connected Device Battery Status**
   - **Mouse Over**: Multi-line hover tooltip showing lighting status and live battery percentage for your laptop and every connected wireless peripheral.
   - **Right-Click Menu**: Live **Battery Status** section listing all connected devices (with charging/AC status); click any entry to jump straight to **Power & Battery**.

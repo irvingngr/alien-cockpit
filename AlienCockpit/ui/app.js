@@ -83,12 +83,120 @@ if (hasWebView) {
     } else if (data.type === 'navigate' && typeof data.tab === 'string') {
       const targetBtn = document.querySelector(`.nav-item[data-tab="${data.tab}"]`);
       if (targetBtn) targetBtn.click();
+    } else if (data.type === 'updateStatus') {
+      if (typeof applyUpdateStatus === 'function') {
+        applyUpdateStatus(data);
+      }
     } else if (Array.isArray(data.controllers) || data.wmi) {
       if (typeof renderHardwareDiagnostics === 'function') {
         renderHardwareDiagnostics(data);
       }
     }
   });
+}
+
+// 1-Click GitHub Auto-Updater UI State
+const updaterState = {
+  status: 'idle',
+  updateAvailable: false,
+  latestVersion: '',
+  downloadUrl: '',
+  releaseUrl: 'https://github.com/irvingngr/alien-cockpit/releases/latest',
+  assetSize: 0
+};
+
+function applyUpdateStatus(data) {
+  if (!data || typeof data !== 'object') return;
+  const st = data.state || 'idle';
+  updaterState.status = st;
+  if (typeof data.updateAvailable === 'boolean') updaterState.updateAvailable = data.updateAvailable;
+  if (data.latestVersion) updaterState.latestVersion = data.latestVersion;
+  if (data.downloadUrl) updaterState.downloadUrl = data.downloadUrl;
+  if (data.releaseUrl) updaterState.releaseUrl = data.releaseUrl;
+  if (typeof data.assetSize === 'number') updaterState.assetSize = data.assetSize;
+
+  const navBtn = document.getElementById('btn-nav-update');
+  const navLabel = document.getElementById('nav-update-label');
+  const aboutBtn = document.getElementById('btn-about-update');
+  const aboutLabel = document.getElementById('about-update-label');
+  const statusMsg = document.getElementById('update-status-msg');
+  const progWrap = document.getElementById('update-progress-wrap');
+  const progBar = document.getElementById('update-progress-bar');
+
+  const isBusy = (st === 'checking' || st === 'downloading' || st === 'applying');
+  if (navBtn) {
+    navBtn.disabled = isBusy;
+    navBtn.classList.toggle('has-update', updaterState.updateAvailable && !isBusy);
+  }
+  if (aboutBtn) {
+    aboutBtn.disabled = isBusy;
+    aboutBtn.classList.toggle('has-update', updaterState.updateAvailable && !isBusy);
+  }
+
+  if (progWrap && progBar) {
+    if (st === 'downloading' || st === 'applying') {
+      progWrap.classList.add('visible');
+      const pct = Math.max(0, Math.min(100, Number(data.progress || 0)));
+      progBar.style.width = `${pct}%`;
+    } else {
+      progWrap.classList.remove('visible');
+      progBar.style.width = '0%';
+    }
+  }
+
+  if (st === 'checking') {
+    if (navLabel) navLabel.textContent = 'Checking...';
+    if (aboutLabel) aboutLabel.textContent = 'Checking GitHub...';
+  } else if (st === 'available') {
+    const vTag = updaterState.latestVersion ? `v${updaterState.latestVersion}` : 'Update';
+    if (navLabel) navLabel.textContent = `Update ${vTag}`;
+    if (aboutLabel) aboutLabel.textContent = `Install ${vTag} (1-Click)`;
+  } else if (st === 'downloading') {
+    const pct = Math.max(0, Math.min(100, Number(data.progress || 0)));
+    if (navLabel) navLabel.textContent = `Updating ${pct}%`;
+    if (aboutLabel) aboutLabel.textContent = `Downloading ${pct}%...`;
+  } else if (st === 'applying') {
+    if (navLabel) navLabel.textContent = 'Restarting...';
+    if (aboutLabel) aboutLabel.textContent = 'Applying & Restarting...';
+  } else if (st === 'upToDate') {
+    if (navLabel) navLabel.textContent = 'Up to date';
+    if (aboutLabel) aboutLabel.textContent = 'Check for Updates';
+    window.setTimeout(() => {
+      if (updaterState.status === 'upToDate' && navLabel) {
+        navLabel.textContent = 'Check Updates';
+      }
+    }, 4500);
+  } else if (st === 'error') {
+    if (navLabel) navLabel.textContent = updaterState.updateAvailable ? `Retry v${updaterState.latestVersion}` : 'Retry Update';
+    if (aboutLabel) aboutLabel.textContent = updaterState.updateAvailable ? `Retry Install v${updaterState.latestVersion}` : 'Check for Updates';
+  }
+
+  if (statusMsg) {
+    statusMsg.classList.remove('ok', 'err');
+    if (data.message) {
+      statusMsg.textContent = data.message;
+      if (st === 'available' || st === 'upToDate' || st === 'applying') statusMsg.classList.add('ok');
+      else if (st === 'error') statusMsg.classList.add('err');
+    }
+  }
+}
+
+function triggerUpdaterAction() {
+  if (updaterState.status === 'checking' || updaterState.status === 'downloading' || updaterState.status === 'applying') {
+    return;
+  }
+  if (updaterState.updateAvailable && updaterState.downloadUrl) {
+    sendCommand({
+      cmd: 'installUpdate',
+      downloadUrl: updaterState.downloadUrl,
+      assetSize: updaterState.assetSize,
+      latestVersion: updaterState.latestVersion
+    });
+  } else if (updaterState.updateAvailable && !updaterState.downloadUrl && updaterState.releaseUrl) {
+    sendCommand({ cmd: 'openExternalUrl', url: updaterState.releaseUrl });
+  } else {
+    sendCommand({ cmd: 'checkUpdate', silent: false });
+  }
 }
 
 // ANSI Full Laptop Keyboard Layout matching physical Darfon 0x0D62 per-key LED IDs
@@ -2916,6 +3024,20 @@ function initMiscActions() {
       e.preventDefault();
       sendCommand({ cmd: 'openExternalUrl', url: 'https://ko-fi.com/irvingngr' });
     });
+  }
+
+  const btnNavUpdate = document.getElementById('btn-nav-update');
+  if (btnNavUpdate) {
+    btnNavUpdate.addEventListener('click', triggerUpdaterAction);
+  }
+  const btnAboutUpdate = document.getElementById('btn-about-update');
+  if (btnAboutUpdate) {
+    btnAboutUpdate.addEventListener('click', triggerUpdaterAction);
+  }
+  if (hasWebView) {
+    window.setTimeout(() => {
+      sendCommand({ cmd: 'checkUpdate', silent: true });
+    }, 4000);
   }
 
   const settingMap = {

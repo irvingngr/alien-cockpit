@@ -108,8 +108,12 @@
         <div class="nav-footer">
           <div class="status-badge" id="backend-status">
             <span class="status-dot"></span>
-            <span id="backend-status-text">v1.0.18</span>
+            <span id="backend-status-text">v1.0.19</span>
           </div>
+          <button type="button" class="nav-update-btn" id="btn-nav-update" title="Check or install updates directly from GitHub">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span id="nav-update-label">Check Updates</span>
+          </button>
         </div>
       </nav>
 
@@ -928,7 +932,7 @@
             <img src="assets/cockpit.png" alt="AlienCockpit Logo" class="about-logo" />
             <div class="about-info">
               <div class="about-title-row">
-                <h3>AlienCockpit v1.0.18 — AWCC Alternative</h3>
+                <h3>AlienCockpit v1.0.19 — AWCC Alternative</h3>
                 <span class="about-model-badge">Optimized for Alienware 18 &amp; 16 Area-51 (AA18250)</span>
               </div>
               <p>Built on the stability of the open-source AlienFX-SDK &amp; AlienFan-SDK engine, redesigned from the ground up with ultra-low resource usage and an intuitive cockpit interface for Windows 11.</p>
@@ -953,10 +957,20 @@
                   </svg>
                   <span class="hint-text">• Powered by AlienFX-SDK &amp; AlienFan-SDK (T-Troll)</span>
                 </div>
+                <button type="button" id="btn-about-update" class="btn-update-app" title="Check and install the latest release directly from GitHub">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span id="about-update-label">Check for Updates</span>
+                </button>
                 <a href="https://ko-fi.com/irvingngr" id="link-kofi" class="btn-kofi-app" title="Support Alien Cockpit on Ko-fi">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M9.5 12.2c.6-.7 1.7-.7 2.2 0 .5-.7 1.6-.7 2.2 0 .6.7.5 1.7-.2 2.4L11.7 16.5l-2-1.9c-.7-.7-.8-1.7-.2-2.4Z" fill="currentColor" stroke="none"/></svg>
                   <span>Support on Ko-fi</span>
                 </a>
+              </div>
+              <div class="update-status-row">
+                <span class="update-status-msg" id="update-status-msg"></span>
+                <div class="update-progress-wrap" id="update-progress-wrap">
+                  <div class="update-progress-bar" id="update-progress-bar"></div>
+                </div>
               </div>
             </div>
             <div class="about-laptop-showcase">
