@@ -1,60 +1,72 @@
 <p align="center">
-  <img src="AlienCockpit/assets/cockpit.png" alt="AlienCockpit Logo" width="220" />
+  <img src="docs/assets/icon.png" alt="Cockpit Icon" width="110" />
 </p>
 
-# AlienCockpit — AWCC Alternative
-
-**AlienCockpit** is an ultra-lightweight, low-resource command center for **Windows 11** built as a modern fork of [`alien-tools`](https://github.com/T-Troll/alien-tools). Unlike heavy vendor suites such as Alienware Command Center (AWCC), AlienCockpit consumes **minimal RAM and near-0% idle CPU** with **no bloated background telemetry or updater services**. It pairs the rock-solid hardware stability of the open-source `AlienTOOLS-SDK` and `AlienFan-SDK` C++ engines with a crisp PerMonitorV2 WebView2 interface.
+<h1 align="center">Cockpit</h1>
 
 <p align="center">
-  <img src="AlienCockpit/assets/AW18-10.png" alt="Optimized for Alienware 18 &amp; 16 Area-51 (AA18250)" width="460" />
-  <br />
-  <sub><b>Optimized for Alienware 16 &amp; 18 Area-51 (AA18250)</b> — Full 45-LED Chassis, Rear Lightbar (#0–#30), Left/Right Fans (#34/#33), Lid Alienhead (#32), Power Button (#31), and 10-LED RGB Touchpad (#35–#44)</sub>
+  <strong>Ultra-Lightweight Windows 11 RGB Lighting, Thermal, Fan &amp; Battery Command Center</strong>
 </p>
 
 <p align="center">
-  <img src="AlienCockpit/assets/Screenshot.png" alt="AlienCockpit" width="860" />
-  <br />
+  <a href="https://irvingngr.github.io/alien-cockpit/"><strong>Official Website</strong></a> &bull;
+  <a href="https://github.com/irvingngr/alien-cockpit/releases/latest"><strong>Download Latest Release</strong></a> &bull;
+  <a href="https://github.com/irvingngr/alien-cockpit/issues"><strong>Report an Issue</strong></a>
+</p>
+
+---
+
+**Cockpit** is an independent, open-source command center for **Windows 11** built as a modern, ultra-lightweight native C++20 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools). Unlike bloated vendor suites, Cockpit consumes **minimal RAM and near-0% idle CPU** with **zero background telemetry or updater services**, compiled into a **single portable `.exe`** with a crisp PerMonitorV2 WebView2 interface.
+
+<p align="center">
+  <img src="docs/assets/screenshots/performance.webp" alt="Cockpit Performance and System Telemetry" width="860" />
 </p>
 
 <p align="center">
-  <img src="AlienCockpit/assets/thermals.png" alt="AlienCockpit" width="860" />
-  <br />
+  <img src="docs/assets/screenshots/lighting-keyboard.webp" alt="Cockpit RGB Lighting Studio" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/thermals.webp" alt="Cockpit Thermals and Cooling Fan Telemetry" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/battery.webp" alt="Cockpit Power and Connected Devices Battery" width="860" />
 </p>
 
 ---
 
 ## Quick Installation (No Building Required)
 
-You do **not** need Visual Studio or any compiler to use AlienCockpit:
+You do **not** need Visual Studio or any compiler to use Cockpit:
 
-1. Open the [**GitHub Releases**](https://github.com/irvingngr/alien-cockpit/releases/latest) page.
+1. Visit the [**Official Website**](https://irvingngr.github.io/alien-cockpit/) or open [**GitHub Releases**](https://github.com/irvingngr/alien-cockpit/releases/latest).
 2. Download the latest standalone **`AlienCockpit.exe`** (or `AlienCockpit-v*.zip`).
-3. Run **`AlienCockpit.exe`** directly from any folder — all UI assets and device mappings are compiled into the single executable (no loose `ui/` or `Mappings/` folders needed).
+3. Run **`AlienCockpit.exe`** directly from any folder — all UI assets, icons, and device mappings are compiled inside the single executable (no loose `ui/` or `Mappings/` folders needed).
 
-*(Tip: Enable **Always Run as Administrator** in `Settings → System & Boot` if you want automatic elevated access for ACPI BIOS fan curves.)*
+*(Tip: Enable **Always Run as Administrator** in `System & Boot` for automatic elevated access to ACPI BIOS fan curves.)*
 
 ---
 
 ## Key Features
 
-- **Ultra-Low Resource Usage**: Native C++20 core with minimal memory footprint and no background bloatware compared to AWCC.
-- **Intuitive Visual RGB Studio**
-  - Interactive **Full-Size Keyboard** (including Numpad & `⏻ Power Button`), **10-LED RGB Touchpad**, **AWCC 3-Zone Gaming Mouse** (`Side Strips & Wheel`, `Mouse Logo`, `DPI Indicator`), and **Alienware 18 Area-51 (`AA18250`) 45-LED Chassis & Zones** visual maps that reflect live hardware state.
-  - Individual **Key / Zone Brightness** alongside global **Master Brightness**, plus a **Startup Keyboard Intro Animation** (with optional toggle in `System & Boot`).
-  - Smooth continuous 30fps animations & speed-calibrated effects: `Static`, `Breathing`, `Pulse`, `Morph`, `Spectrum`, `Wave`, **`Aurora`** multi-color palettes, and global **`Waves Mode`** water-drop ripple overlay reacting to real keystrokes.
-  - Non-destructive **Game & Theme Presets** (`Cyberpunk`, `Aurora Borealis`, `Crimson Stealth`, etc.) with 1-click **`Reset to Lighting Studio`**.
-  - **Interactive Hardware LED Probe Deck**: Toggle red-signal hardware probing (`◀` / `▶` or mouse wheel) directly beneath the visual keyboard to visually identify any physical LED ID, **`+ Add LED`**, **`✕ Remove`**, or bind **`→ Touchpad`** / **`→ Power Btn`** without losing your profile.
-- **Thermals, Fans & Power Modes (`AlienFan-SDK`)**
-  - Live CPU/GPU/ambient temperature sensors and animated spinning **Cooling Fan Rotors** driven by live RPM telemetry.
-  - High-precision drag-and-drop **Interactive Fan Curve Editor** with active preset detection (`Silent`, `Balanced`, `Gaming`, `Max Cooling`, or `Custom`).
-- **Connected Device Battery Telemetry**
-  - Displays real-time laptop battery percentage and charging status, plus wireless HID / Bluetooth / Windows Battery Class peripherals.
-- **Profiles & Automation**
-  - Create, **rename**, **duplicate**, activate, and manage custom lighting/thermal profiles with automatic switching by running applications or power source (AC / Battery).
-- **Windows 11 Native Integration**
-  - **Start with Windows 11** (`--minimized` support), **Always Run as Administrator** (elevated logon task option), and dynamic **System Tray** icon + battery/lights hover tooltip.
-  - Immersive dark titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) and **PerMonitorV2** High-DPI sharpness.
+- **Single-File Portable Executable**: Native C++20 core with embedded WebView2 UI assets and device mappings — zero loose folders, minimal memory footprint, and near-0% idle CPU.
+- **System Tray Connected Device Battery Status**
+  - **Mouse Over**: Multi-line hover tooltip showing lighting status and live battery percentage for your laptop and every connected wireless peripheral.
+  - **Right-Click Menu**: Live **Battery Status** section listing all connected devices (with charging/AC status); click any entry to jump straight to **Power & Battery**.
+- **30 FPS Visual RGB Lighting Studio**
+  - Interactive **Full-Size Keyboard** (with Numpad & Power Button), **10-LED RGB Touchpad**, **Wireless Gaming Mouse**, and **45-LED Chassis & Zones** visual maps reflecting live hardware state.
+  - Individual **Key / Zone Brightness** alongside global **Master Brightness**, plus customizable **Startup Keyboard Intro Animations**.
+  - Smooth continuous 30fps effects: `Static`, `Breathing`, `Pulse`, `Morph`, `Spectrum`, `Wave`, **`Aurora`** multi-color palettes, and keystroke-reactive **`Waves Mode`** ripple overlay.
+  - **Interactive Hardware LED Probe Deck**: Toggle hardware probing (`◀` / `▶` or mouse wheel) to identify physical LED IDs and bind zones without losing your profile.
+- **Performance, Thermals & Fan Telemetry**
+  - Real-time CPU, GPU, DDR5 Memory / XMP, and NVMe Storage gauges paired with one-click hardware BIOS thermal modes (`Battery`, `Quiet`, `Balanced`, `Performance`, `Overdrive`, `Custom`).
+  - Live monitoring of 12+ ESIF thermal sensors, multi-fan RPM gauges, and interactive drag-and-drop custom fan curves.
+- **Unified Wireless Battery Telemetry**
+  - Displays real-time laptop battery percentage and charging status alongside wireless controllers (Xbox, DualSense, DualShock 4), gaming headsets, Bluetooth devices, and HID wireless mice.
+- **Profiles & Windows 11 Native Integration**
+  - Create, rename, duplicate, and auto-switch custom lighting/thermal profiles per app or power state.
+  - **Start with Windows 11** (`--minimized` support), **Always Run as Administrator** (elevated logon task option), low-battery keyboard matrix alert, immersive dark window frame, and **PerMonitorV2** High-DPI sharpness.
 
 ---
 
@@ -62,13 +74,13 @@ You do **not** need Visual Studio or any compiler to use AlienCockpit:
 
 - **OS**: Windows 11 (64-bit) — also compatible with Windows 10 v1903+
 - **Runtime**: Microsoft Edge WebView2 Runtime (preinstalled on Windows 11)
-- **Hardware**: Compatible Alienware / Dell G-Series USB/HID lighting device or ACPI BIOS fan interface
+- **Hardware**: Compatible USB/HID RGB lighting controller or ACPI BIOS thermal/fan interface
 
 ---
 
 ## Building from Source (Optional)
 
-> Precompiled binaries are already provided in [**Releases**](https://github.com/irvingngr/alien-cockpit/releases). Only follow these steps if you want to modify or compile the source code yourself.
+> Precompiled standalone binaries are already provided in [**Releases**](https://github.com/irvingngr/alien-cockpit/releases). Only follow these steps if you want to modify or compile the source code yourself.
 
 ### Prerequisites
 - Visual Studio 2022 or 2026 (Desktop development with C++ workload)
@@ -87,18 +99,18 @@ You do **not** need Visual Studio or any compiler to use AlienCockpit:
    ```cmd
    msbuild AlienCockpit.sln /t:AlienCockpit /p:Configuration=Release /p:Platform=x64
    ```
-4. Automated builds & releases are configured via GitHub Actions (`.github/workflows/build.yml`).
+4. Automated Windows x64 builds & releases run via [`.github/workflows/build.yml`](.github/workflows/build.yml), and the project website deploys automatically from `docs/` via [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 
 ---
 
 ## Disclaimer
 
-**AlienCockpit** is provided **"as is"**, without warranty of any kind. By using this software, you acknowledge that the developer is **not responsible** for any hardware damage, LED wear, thermal issues, or other damage that may result from its use.
+**Cockpit** is an independent open-source project provided **"as is"**, without warranty of any kind. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. The developer is **not responsible** for any hardware damage, LED wear, thermal issues, or other damage resulting from its use.
 
 ---
 
 ## Credits & License
 
-**AlienCockpit** is crafted by [**Irving Ngr**](https://ngservers.net) as a lightweight Windows 11 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools) by **Rik Lain (T-Troll)**. All low-level HID/USB/ACPI hardware communication is powered by `AlienTOOLS-SDK` and `AlienFan-SDK`.
+Crafted by [**Irving Ngr**](https://ngservers.net) as a lightweight Windows 11 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools) by **Rik Lain (T-Troll)**.
 
 Licensed under the [MIT License](LICENSE).
