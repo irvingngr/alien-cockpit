@@ -20,6 +20,8 @@
 #define IDM_TRAY_OPEN         2001
 #define IDM_TRAY_LIGHTS       2002
 #define IDM_TRAY_EXIT         2003
+#define IDM_TRAY_CHECK_UPDATE 2004
+#define IDM_TRAY_KOFI         2005
 #define IDM_TRAY_PROF_BASE    2100
 #define IDM_TRAY_BATT_HEADER  2199
 #define IDM_TRAY_BATT_BASE    2200

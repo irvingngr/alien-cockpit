@@ -82,6 +82,7 @@ static HANDLE g_telemetryBatteryWakeEvent = nullptr;
 static HANDLE g_telemetryThread = nullptr;
 static HHOOK g_kbdHook = nullptr;
 static std::string g_pendingNavigateTab;
+static bool g_pendingUpdateCheck = false;
 
 static std::wstring GetExeDirectory() {
     wchar_t path[MAX_PATH]{};
@@ -339,6 +340,15 @@ static std::vector<BatteryDeviceInfo> GetBatteriesForTray() {
     return batts;
 }
 
+static std::wstring GetBatteryDeviceIconW(const BatteryDeviceInfo& b) {
+    if (b.type == "system") return L"\U0001F4BB";       // Laptop
+    if (b.type == "controller") return L"\U0001F3AE";   // Gamepad
+    if (b.type == "headset") return L"\U0001F3A7";      // Headphones
+    if (b.type == "mouse") return L"\U0001F5B1";        // Mouse
+    if (b.type == "keyboard") return L"\u2328";         // Keyboard
+    return L"\U0001F50B";                               // Battery / peripheral
+}
+
 static void UpdateTrayIconAndTooltip(bool forceScan = false) {
     if (!conf || g_exiting.load(std::memory_order_acquire) || !mDlg) return;
     if (!g_trayAdded) {
@@ -355,9 +365,11 @@ static void UpdateTrayIconAndTooltip(bool forceScan = false) {
     bool lightsEffectivelyOn = (conf->lightsOn && conf->stateOn);
     auto batts = GetBatteriesForTray();
 
+    std::wstring lightsIcon = lightsEffectivelyOn ? L"\U0001F4A1 " : L"\U0001F319 ";
+    std::wstring lightsState = lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF";
     std::wstring tip = (batts.size() > 3)
-        ? (std::wstring(L"AlienCockpit \u2022 ") + (lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF"))
-        : (std::wstring(L"AlienCockpit | Lights: ") + (lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF"));
+        ? (lightsIcon + L"AlienCockpit \u2022 " + lightsState)
+        : (lightsIcon + L"AlienCockpit: " + lightsState);
 
     const size_t kMaxTipLen = 127;
     size_t shown = 0;
@@ -365,24 +377,25 @@ static void UpdateTrayIconAndTooltip(bool forceScan = false) {
         const auto& b = batts[i];
         std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
         std::wstring stateSuffix;
-        if (b.charging) stateSuffix = L" (Chg)";
+        if (b.charging) stateSuffix = L" \u26A1";
         else if (b.acOnline && b.type == "system") stateSuffix = L" (AC)";
 
         std::wstring label = (b.type == "system") ? L"Laptop" : Utf8ToWide(b.name);
         if (label.empty()) label = L"Device";
 
-        std::wstring line = L"\n" + label + L": " + pctStr + stateSuffix;
+        std::wstring prefix = L"\n" + GetBatteryDeviceIconW(b) + L" ";
+        std::wstring line = prefix + label + L": " + pctStr + stateSuffix;
         size_t remainingAfter = batts.size() - i - 1;
         size_t reserve = (remainingAfter > 0) ? 10 : 0;
 
         if (tip.size() + line.size() + reserve > kMaxTipLen) {
             std::wstring fixedTail = L": " + pctStr;
-            if (tip.size() + 1 + 4 + fixedTail.size() + reserve <= kMaxTipLen) {
-                size_t maxLabel = kMaxTipLen - tip.size() - 1 - fixedTail.size() - reserve;
+            if (tip.size() + prefix.size() + 4 + fixedTail.size() + reserve <= kMaxTipLen) {
+                size_t maxLabel = kMaxTipLen - tip.size() - prefix.size() - fixedTail.size() - reserve;
                 if (label.size() > maxLabel && maxLabel > 1) {
                     label = label.substr(0, maxLabel - 1) + L"\u2026";
                 }
-                line = L"\n" + label + fixedTail;
+                line = prefix + label + fixedTail;
             } else {
                 std::wstring more = L"\n+" + std::to_wstring(batts.size() - shown) + L" more";
                 if (tip.size() + more.size() <= kMaxTipLen) {
@@ -835,11 +848,11 @@ static void ShowTrayMenu(HWND hwnd) {
     POINT pt{};
     GetCursorPos(&pt);
     HMENU hMenu = CreatePopupMenu();
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_OPEN, L"Open AlienCockpit");
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_OPEN, L"\U0001F6F8 Open Alien Cockpit");
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
 
     auto batts = GetBatteriesForTray();
-    AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_HEADER, L"Battery Status");
+    AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_HEADER, L"\U0001F50B Battery Status");
     if (batts.empty()) {
         AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_BASE, L"  No battery devices detected");
     } else {
@@ -848,9 +861,9 @@ static void ShowTrayMenu(HWND hwnd) {
             std::wstring label = Utf8ToWide(b.name.empty() ? (b.type == "system" ? "System Battery" : "Wireless Device") : b.name);
             std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
             std::wstring suffix;
-            if (b.charging) suffix = L" (Charging)";
+            if (b.charging) suffix = L" (\u26A1 Charging)";
             else if (b.acOnline && b.type == "system") suffix = L" (Plugged In)";
-            std::wstring entry = L"  " + label + L": " + pctStr + suffix;
+            std::wstring entry = L"  " + GetBatteryDeviceIconW(b) + L" " + label + L": " + pctStr + suffix;
             AppendMenuW(hMenu, MF_STRING, IDM_TRAY_BATT_BASE + static_cast<UINT_PTR>(i), entry.c_str());
         }
     }
@@ -862,15 +875,18 @@ static void ShowTrayMenu(HWND hwnd) {
             UINT flags = MF_STRING;
             if (conf->activeProfile && conf->activeProfile->id == conf->profiles[i]->id)
                 flags |= MF_CHECKED;
-            std::wstring pname = L"Profile: " + Utf8ToWide(conf->profiles[i]->name);
+            std::wstring pname = L"\U0001F3A8 Profile: " + Utf8ToWide(conf->profiles[i]->name);
             AppendMenuW(hMenu, flags, IDM_TRAY_PROF_BASE + i, pname.c_str());
         }
         AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_STRING | (conf->lightsOn ? MF_CHECKED : 0), IDM_TRAY_LIGHTS, L"Lights Enabled");
+        AppendMenuW(hMenu, MF_STRING | (conf->lightsOn ? MF_CHECKED : 0), IDM_TRAY_LIGHTS, L"\U0001F4A1 Lights Enabled");
     }
 
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"Exit AlienCockpit");
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_CHECK_UPDATE, L"\U0001F504 Check for Updates");
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_KOFI, L"\u2615 Support Me on Ko-fi");
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"\u2715 Exit Alien Cockpit");
 
     SetForegroundWindow(hwnd);
     TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
@@ -1142,10 +1158,16 @@ static void InitWebView(HWND hwnd) {
                                                 UpdateTrayIconAndTooltip(false);
                                             }
                                             PostJsonToUI(resp);
-                                            if (!g_pendingNavigateTab.empty() && jsonStr.find("\"getState\"") != std::string::npos) {
-                                                std::string navMsg = "{\"type\":\"navigate\",\"tab\":\"" + g_pendingNavigateTab + "\"}";
-                                                g_pendingNavigateTab.clear();
-                                                PostJsonToUI(navMsg);
+                                            if (jsonStr.find("\"getState\"") != std::string::npos) {
+                                                if (!g_pendingNavigateTab.empty()) {
+                                                    std::string navMsg = "{\"type\":\"navigate\",\"tab\":\"" + g_pendingNavigateTab + "\"}";
+                                                    g_pendingNavigateTab.clear();
+                                                    PostJsonToUI(navMsg);
+                                                }
+                                                if (g_pendingUpdateCheck) {
+                                                    g_pendingUpdateCheck = false;
+                                                    AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, false);
+                                                }
                                             }
                                         }
                                         return S_OK;
@@ -1405,6 +1427,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             conf->Save();
             UpdateTrayIconAndTooltip(false);
             PostJsonToUI(CockpitBridge::BuildFullStateJson());
+        } else if (id == IDM_TRAY_CHECK_UPDATE) {
+            g_pendingNavigateTab = "settings";
+            ShowMainWindow(hwnd);
+            if (g_webview) {
+                PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"settings\"}");
+                g_pendingNavigateTab.clear();
+                g_pendingUpdateCheck = false;
+                AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, false);
+            } else {
+                g_pendingUpdateCheck = true;
+            }
+        } else if (id == IDM_TRAY_KOFI) {
+            ShellExecuteW(nullptr, L"open", L"https://ko-fi.com/irvingngr", nullptr, nullptr, SW_SHOWNORMAL);
         } else if (id == IDM_TRAY_EXIT) {
             g_exiting.store(true, std::memory_order_release);
             DestroyWindow(hwnd);
