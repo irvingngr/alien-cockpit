@@ -2910,6 +2910,14 @@ function initMiscActions() {
     });
   }
 
+  const linkKofi = document.getElementById('link-kofi');
+  if (linkKofi) {
+    linkKofi.addEventListener('click', (e) => {
+      e.preventDefault();
+      sendCommand({ cmd: 'openExternalUrl', url: 'https://ko-fi.com/irvingngr' });
+    });
+  }
+
   const settingMap = {
     'set-start-windows': 'startWindows',
     'set-start-minimized': 'startMinimized',

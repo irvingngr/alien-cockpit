@@ -4,7 +4,7 @@
   const SCREENS = [
     {
       id: 'keyboard',
-      src: 'assets/screenshots/lighting-keyboard.webp',
+      src: 'assets/screenshots/lighting-keyboard.png',
       tab: { en: 'Keyboard RGB', es: 'Teclado RGB' },
       title: {
         en: 'RGB Lighting Studio — Per-Key Keyboard',
@@ -17,7 +17,7 @@
     },
     {
       id: 'mouse',
-      src: 'assets/screenshots/lighting-mouse.webp',
+      src: 'assets/screenshots/lighting-mouse.png',
       tab: { en: 'Gaming Mouse', es: 'Mouse Gaming' },
       title: {
         en: 'RGB Lighting Studio — Wireless Gaming Mouse',
@@ -30,7 +30,7 @@
     },
     {
       id: 'chassis',
-      src: 'assets/screenshots/lighting-chassis.webp',
+      src: 'assets/screenshots/lighting-chassis.png',
       tab: { en: 'Chassis & Touchpad', es: 'Chasis y Touchpad' },
       title: {
         en: 'RGB Lighting Studio — 45-LED Chassis & Touchpad',
@@ -43,7 +43,7 @@
     },
     {
       id: 'performance',
-      src: 'assets/screenshots/performance.webp',
+      src: 'assets/screenshots/performance.png',
       tab: { en: 'Performance', es: 'Rendimiento' },
       title: {
         en: 'Performance & System Telemetry',
@@ -56,7 +56,7 @@
     },
     {
       id: 'thermals',
-      src: 'assets/screenshots/thermals.webp',
+      src: 'assets/screenshots/thermals.png',
       tab: { en: 'Thermals & Fans', es: 'Térmicos y Fans' },
       title: {
         en: 'Thermals & Cooling Fan Telemetry',
@@ -69,7 +69,7 @@
     },
     {
       id: 'battery',
-      src: 'assets/screenshots/battery.webp',
+      src: 'assets/screenshots/battery.png',
       tab: { en: 'Power & Battery', es: 'Energía y Batería' },
       title: {
         en: 'Power & Connected Devices Battery',
@@ -82,7 +82,7 @@
     },
     {
       id: 'profiles',
-      src: 'assets/screenshots/profiles.webp',
+      src: 'assets/screenshots/profiles.png',
       tab: { en: 'Profiles', es: 'Perfiles' },
       title: {
         en: 'Command Profiles & 1-Click Theme Presets',
@@ -95,7 +95,7 @@
     },
     {
       id: 'system',
-      src: 'assets/screenshots/system-boot.webp',
+      src: 'assets/screenshots/system-boot.png',
       tab: { en: 'System & Boot', es: 'Sistema e Inicio' },
       title: {
         en: 'Windows 11 Integration & Automation',
@@ -117,9 +117,10 @@
       headerDownload: 'Download',
       heroKicker: 'Windows 11 Native C++20 • Open Source MIT',
       heroTitle: 'Precision hardware control. Zero background bloat.',
-      heroSubtitle: 'Cockpit is an ultra-lightweight desktop command center for Windows 11. Manage per-key RGB lighting, ACPI thermal modes and fan curves, connected wireless battery telemetry, and automation profiles from a single standalone executable.',
+      heroSubtitle: 'Alien Cockpit is an ultra-lightweight desktop command center for Windows 11. Manage per-key RGB lighting, ACPI thermal modes and fan curves, connected wireless battery telemetry, and automation profiles from a single standalone executable.',
       heroDownloadBtn: 'Download for Windows 11',
       heroGithubBtn: 'View Source Code',
+      heroKofiBtn: 'Support on Ko-fi',
       spec1Val: '1 Standalone .EXE',
       spec1Label: 'All assets compiled inside',
       spec2Val: '~0% Idle CPU',
@@ -130,7 +131,7 @@
       spec4Label: 'No telemetry or accounts',
       interfaceKicker: 'Complete Application Tour',
       interfaceTitle: 'Every module crafted for speed and clarity.',
-      interfaceDesc: 'Inspect all eight real-time screens from Cockpit. Switch views below or click any screenshot to inspect it in full resolution.',
+      interfaceDesc: 'Inspect all eight real-time screens from Alien Cockpit. Switch views below or click any screenshot to inspect it in full lossless resolution.',
       expandLabel: 'Full Screen',
       capKicker: 'Core Engineering',
       capTitle: 'Built like an instrument, not an ad platform.',
@@ -149,7 +150,7 @@
       feat6Desc: 'Every UI asset, stylesheet, icon, and hardware mapping table is compiled directly into one portable .exe. Drop it anywhere, run with zero loose folders, and enable native minimized Windows 11 startup.',
       trayKicker: 'Always One Glance Away',
       trayTitle: 'Live connected device battery status in the System Tray',
-      trayDesc: 'Keep Cockpit tucked quietly in the notification area. Check exact battery percentages for every connected device without even opening the main window.',
+      trayDesc: 'Keep Alien Cockpit tucked quietly in the notification area. Check exact battery percentages for every connected device without even opening the main window.',
       trayPoint1: 'Mouse-over tooltip displays lighting state plus every connected device battery percentage',
       trayPoint2: 'Right-click menu lists all connected batteries with charging/AC state — click any row to jump straight to Power & Battery',
       trayPoint3: 'Switch profiles, toggle lighting, or wake the full dashboard in one click',
@@ -157,10 +158,10 @@
       trayMockHeader: 'Battery Status',
       archKicker: 'Lightweight Architecture',
       archTitle: 'Engineered to stay out of your way.',
-      archDesc: 'Heavy preinstalled hardware control suites run permanent background daemons, telemetry collectors, and auto-updaters. Cockpit strips everything down to one clean native binary.',
+      archDesc: 'Heavy preinstalled hardware control suites run permanent background daemons, telemetry collectors, and auto-updaters. Alien Cockpit strips everything down to one clean native binary.',
       colMetric: 'Dimension',
       colHeavy: 'Heavy Vendor Suites',
-      colCockpit: 'Cockpit',
+      colCockpit: 'Alien Cockpit',
       row1Name: 'Idle CPU Overhead',
       row1Old: '2%–8% constant polling & telemetry',
       row1New: 'Near 0% idle native C++20 loop',
@@ -186,10 +187,11 @@
       step3Title: 'Optional BIOS fan elevation',
       step3Desc: 'Enable “Always Run as Administrator” in System & Boot for automatic elevated ACPI BIOS fan curve control.',
       bottomDownloadBtn: 'Download Latest Release',
+      bottomKofiBtn: 'Support on Ko-fi',
       allReleasesBtn: 'All Releases',
       footerReleases: 'Releases',
-      footerIssues: 'Issues',
-      footerDisclaimer: 'Independent open-source software crafted by Irving Ngr and released under the MIT License. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. Provided “as is” without warranty of any kind.'
+      footerKofi: 'Support on Ko-fi',
+      footerDisclaimer: 'Alien Cockpit is independent open-source software crafted by Irving Ngr and released under the MIT License. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. Provided “as is” without warranty of any kind.'
     },
     es: {
       navInterface: 'Interfaz',
@@ -199,9 +201,10 @@
       headerDownload: 'Descargar',
       heroKicker: 'Windows 11 C++20 Nativo • Código Abierto MIT',
       heroTitle: 'Control de hardware de precisión. Cero bloatware en segundo plano.',
-      heroSubtitle: 'Cockpit es un centro de comando ultraligero para Windows 11. Controla iluminación RGB tecla por tecla, modos térmicos ACPI y curvas de ventiladores, batería de dispositivos inalámbricos en el tray y perfiles desde un solo ejecutable portátil.',
+      heroSubtitle: 'Alien Cockpit es un centro de comando ultraligero para Windows 11. Controla iluminación RGB tecla por tecla, modos térmicos ACPI y curvas de ventiladores, batería de dispositivos inalámbricos en el tray y perfiles desde un solo ejecutable portátil.',
       heroDownloadBtn: 'Descargar para Windows 11',
       heroGithubBtn: 'Ver Código Fuente',
+      heroKofiBtn: 'Apoyar en Ko-fi',
       spec1Val: '1 Solo .EXE',
       spec1Label: 'Todos los archivos compilados',
       spec2Val: '~0% CPU Inactivo',
@@ -212,7 +215,7 @@
       spec4Label: 'Sin telemetría ni cuentas',
       interfaceKicker: 'Recorrido Completo',
       interfaceTitle: 'Cada módulo diseñado para velocidad y claridad.',
-      interfaceDesc: 'Explora las ocho pantallas reales de Cockpit. Cambia de vista abajo o haz clic en cualquier captura para verla a pantalla completa.',
+      interfaceDesc: 'Explora las ocho pantallas reales de Alien Cockpit en alta resolución. Cambia de vista abajo o haz clic en cualquier captura para verla a pantalla completa.',
       expandLabel: 'Pantalla Completa',
       capKicker: 'Ingeniería Principal',
       capTitle: 'Construido como un instrumento, no como software pesado.',
@@ -231,7 +234,7 @@
       feat6Desc: 'Todos los archivos de interfaz, estilos, íconos y tablas de hardware están compilados dentro de un solo .exe. Llévalo a cualquier carpeta sin archivos sueltos y con inicio minimizado nativo en Windows 11.',
       trayKicker: 'Siempre a Un Vistazo',
       trayTitle: 'Estado de batería de dispositivos conectados en el System Tray',
-      trayDesc: 'Mantén Cockpit discreto en el área de notificaciones. Consulta el porcentaje exacto de batería de cada dispositivo conectado sin siquiera abrir la ventana principal.',
+      trayDesc: 'Mantén Alien Cockpit discreto en el área de notificaciones. Consulta el porcentaje exacto de batería de cada dispositivo conectado sin siquiera abrir la ventana principal.',
       trayPoint1: 'Al pasar el cursor (mouse over) muestra el estado de luces y el porcentaje de batería de cada dispositivo conectado',
       trayPoint2: 'El menú de clic derecho muestra todas las baterías conectadas con estado de carga — haz clic en cualquier dispositivo para abrir Energía y Batería',
       trayPoint3: 'Cambia de perfil, enciende o apaga las luces o abre el panel completo en un clic',
@@ -239,10 +242,10 @@
       trayMockHeader: 'Estado de Batería',
       archKicker: 'Arquitectura Ligera',
       archTitle: 'Diseñado para no estorbar tu sistema.',
-      archDesc: 'Las suites preinstaladas consumen recursos con servicios permanentes, telemetría y actualizadores en segundo plano. Cockpit reduce todo a un único binario nativo.',
+      archDesc: 'Las suites preinstaladas consumen recursos con servicios permanentes, telemetría y actualizadores en segundo plano. Alien Cockpit reduce todo a un único binario nativo.',
       colMetric: 'Aspecto',
       colHeavy: 'Suites Pesadas Tradicionales',
-      colCockpit: 'Cockpit',
+      colCockpit: 'Alien Cockpit',
       row1Name: 'Consumo de CPU en reposo',
       row1Old: '2%–8% de sondeo constante y telemetría',
       row1New: 'Cerca de 0% en reposo con núcleo C++20 nativo',
@@ -268,10 +271,11 @@
       step3Title: 'Control opcional de ventiladores BIOS',
       step3Desc: 'Activa “Always Run as Administrator” en System & Boot para controlar curvas ACPI BIOS automáticamente.',
       bottomDownloadBtn: 'Descargar Última Versión',
+      bottomKofiBtn: 'Apoyar en Ko-fi',
       allReleasesBtn: 'Todas las Versiones',
       footerReleases: 'Versiones',
-      footerIssues: 'Reportar Problemas',
-      footerDisclaimer: 'Software independiente de código abierto creado por Irving Ngr bajo Licencia MIT. No está afiliado, respaldado ni patrocinado por ningún fabricante de PC o periféricos. Se proporciona “tal cual”, sin garantía de ningún tipo.'
+      footerKofi: 'Apoyar en Ko-fi',
+      footerDisclaimer: 'Alien Cockpit es software independiente de código abierto creado por Irving Ngr bajo Licencia MIT. No está afiliado, respaldado ni patrocinado por ningún fabricante de PC o periféricos. Se proporciona “tal cual”, sin garantía de ningún tipo.'
     }
   };
 

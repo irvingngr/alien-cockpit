@@ -226,6 +226,23 @@ a:focus-visible {
   transform: translateY(-1px);
 }
 
+.btn-kofi {
+  background: rgba(255, 94, 91, 0.14);
+  color: #ffd5d4;
+  border: 1px solid rgba(255, 94, 91, 0.34);
+}
+
+.btn-kofi:hover {
+  background: rgba(255, 94, 91, 0.24);
+  border-color: rgba(255, 94, 91, 0.56);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.btn-kofi svg {
+  color: #ff6b68;
+}
+
 .btn svg {
   width: 17px;
   height: 17px;
@@ -336,7 +353,7 @@ a:focus-visible {
 .hero-preview-img {
   width: 100%;
   height: auto;
-  aspect-ratio: 1024 / 645;
+  aspect-ratio: 1733 / 1092;
   object-fit: cover;
   cursor: zoom-in;
   transition: transform 0.4s ease;

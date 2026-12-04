@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cockpit — Ultra-Lightweight Windows 11 RGB, Thermal &amp; Battery Command Center</title>
-  <meta name="description" content="Cockpit is an independent, open-source C++20 command center for Windows 11. Control per-key RGB lighting, ACPI thermal &amp; fan curves, connected wireless device battery telemetry, and profiles from a single standalone executable." />
-  <meta property="og:title" content="Cockpit — Precision Hardware Control for Windows 11" />
+  <title>Alien Cockpit — Ultra-Lightweight Windows 11 RGB, Thermal &amp; Battery Command Center</title>
+  <meta name="description" content="Alien Cockpit is an independent, open-source C++20 command center for Windows 11. Control per-key RGB lighting, ACPI thermal &amp; fan curves, connected wireless device battery telemetry, and profiles from a single standalone executable." />
+  <meta property="og:title" content="Alien Cockpit — Precision Hardware Control for Windows 11" />
   <meta property="og:description" content="Ultra-lightweight open-source C++20 &amp; WebView2 command center. Per-key RGB studio, live thermal &amp; fan telemetry, system tray battery status, and single-file portable build." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="assets/screenshots/performance.webp" />
+  <meta property="og:image" content="assets/screenshots/performance.png" />
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -20,8 +20,8 @@
   <header class="site-header">
     <div class="container header-inner">
       <a href="#top" class="brand-link" id="nav-brand">
-        <img src="assets/icon.png" alt="Cockpit Icon" class="brand-mark" width="28" height="28" />
-        <span class="brand-name">COCKPIT</span>
+        <img src="assets/icon.png" alt="Alien Cockpit Icon" class="brand-mark" width="28" height="28" />
+        <span class="brand-name">ALIEN COCKPIT</span>
       </a>
 
       <nav class="main-nav" aria-label="Primary Navigation">
@@ -36,6 +36,10 @@
           <button type="button" class="lang-btn active" id="lang-en" data-lang="en">EN</button>
           <button type="button" class="lang-btn" id="lang-es" data-lang="es">ES</button>
         </div>
+        <a href="https://ko-fi.com/irvingngr" class="btn btn-kofi btn-sm" id="header-kofi-btn" target="_blank" rel="noopener noreferrer" aria-label="Support on Ko-fi">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M9.5 12.2c.6-.7 1.7-.7 2.2 0 .5-.7 1.6-.7 2.2 0 .6.7.5 1.7-.2 2.4L11.7 16.5l-2-1.9c-.7-.7-.8-1.7-.2-2.4Z" fill="currentColor" stroke="none"/></svg>
+          <span>Ko-fi</span>
+        </a>
         <a href="https://github.com/irvingngr/alien-cockpit/releases/latest" class="btn btn-primary btn-sm" id="header-download-btn" target="_blank" rel="noopener noreferrer" data-i18n="headerDownload">
           Download
         </a>
@@ -51,7 +55,7 @@
           <p class="hero-kicker" data-i18n="heroKicker">Windows 11 Native C++20 &bull; Open Source MIT</p>
           <h1 class="hero-title" data-i18n="heroTitle">Precision hardware control. Zero background bloat.</h1>
           <p class="hero-subtitle" data-i18n="heroSubtitle">
-            Cockpit is an ultra-lightweight desktop command center for Windows 11. Manage per-key RGB lighting, ACPI thermal modes and fan curves, connected wireless battery telemetry, and automation profiles from a single standalone executable.
+            Alien Cockpit is an ultra-lightweight desktop command center for Windows 11. Manage per-key RGB lighting, ACPI thermal modes and fan curves, connected wireless battery telemetry, and automation profiles from a single standalone executable.
           </p>
 
           <div class="hero-cta-row">
@@ -63,6 +67,10 @@
             <a href="https://github.com/irvingngr/alien-cockpit" class="btn btn-secondary btn-lg" id="hero-github-btn" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
               <span data-i18n="heroGithubBtn">View Source Code</span>
+            </a>
+            <a href="https://ko-fi.com/irvingngr" class="btn btn-kofi btn-lg" id="hero-kofi-btn" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M9.5 12.2c.6-.7 1.7-.7 2.2 0 .5-.7 1.6-.7 2.2 0 .6.7.5 1.7-.2 2.4L11.7 16.5l-2-1.9c-.7-.7-.8-1.7-.2-2.4Z" fill="currentColor" stroke="none"/></svg>
+              <span data-i18n="heroKofiBtn">Support on Ko-fi</span>
             </a>
           </div>
         </div>
@@ -88,12 +96,12 @@
 
         <div class="hero-preview-wrap">
           <img
-            src="assets/screenshots/performance.webp"
-            alt="Cockpit Performance and System Telemetry interface showing live CPU, GPU, DDR5 memory, storage gauges and BIOS thermal mode controls"
+            src="assets/screenshots/performance.png"
+            alt="Alien Cockpit Performance and System Telemetry interface showing live CPU, GPU, DDR5 memory, storage gauges and BIOS thermal mode controls"
             class="hero-preview-img"
             id="hero-preview-img"
-            width="1024"
-            height="645"
+            width="1733"
+            height="1092"
           />
         </div>
       </div>
@@ -106,7 +114,7 @@
           <p class="section-kicker" data-i18n="interfaceKicker">Complete Application Tour</p>
           <h2 class="section-title" data-i18n="interfaceTitle">Every module crafted for speed and clarity.</h2>
           <p class="section-desc" data-i18n="interfaceDesc">
-            Inspect all eight real-time screens from Cockpit. Switch views below or click any screenshot to inspect it in full resolution.
+            Inspect all eight real-time screens from Alien Cockpit. Switch views below or click any screenshot to inspect it in full lossless resolution.
           </p>
         </div>
 
@@ -115,12 +123,12 @@
         <div class="showcase-stage">
           <div class="showcase-viewport">
             <img
-              src="assets/screenshots/lighting-keyboard.webp"
-              alt="Cockpit RGB Lighting Studio Keyboard View"
+              src="assets/screenshots/lighting-keyboard.png"
+              alt="Alien Cockpit RGB Lighting Studio Keyboard View"
               class="showcase-main-img"
               id="showcase-main-img"
-              width="1024"
-              height="645"
+              width="1733"
+              height="1092"
             />
             <button type="button" class="stage-nav-btn stage-prev" id="stage-prev" aria-label="Previous screenshot">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -213,7 +221,7 @@
             <p class="section-kicker" data-i18n="trayKicker">Always One Glance Away</p>
             <h3 data-i18n="trayTitle">Live connected device battery status in the System Tray</h3>
             <p data-i18n="trayDesc">
-              Keep Cockpit tucked quietly in the notification area. Check exact battery percentages for every connected device without even opening the main window.
+              Keep Alien Cockpit tucked quietly in the notification area. Check exact battery percentages for every connected device without even opening the main window.
             </p>
             <ul class="tray-points">
               <li data-i18n="trayPoint1">Mouse-over tooltip displays lighting state plus every connected device battery percentage</li>
@@ -263,7 +271,7 @@
           <p class="section-kicker" data-i18n="archKicker">Lightweight Architecture</p>
           <h2 class="section-title" data-i18n="archTitle">Engineered to stay out of your way.</h2>
           <p class="section-desc" data-i18n="archDesc">
-            Heavy preinstalled hardware control suites run permanent background daemons, telemetry collectors, and auto-updaters. Cockpit strips everything down to one clean native binary.
+            Heavy preinstalled hardware control suites run permanent background daemons, telemetry collectors, and auto-updaters. Alien Cockpit strips everything down to one clean native binary.
           </p>
         </div>
 
@@ -273,7 +281,7 @@
               <tr>
                 <th data-i18n="colMetric">Dimension</th>
                 <th data-i18n="colHeavy">Heavy Vendor Suites</th>
-                <th data-i18n="colCockpit">Cockpit</th>
+                <th data-i18n="colCockpit">Alien Cockpit</th>
               </tr>
             </thead>
             <tbody>
@@ -347,6 +355,10 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span data-i18n="bottomDownloadBtn">Download Latest Release</span>
               </a>
+              <a href="https://ko-fi.com/irvingngr" class="btn btn-kofi" id="bottom-kofi-btn" target="_blank" rel="noopener noreferrer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M9.5 12.2c.6-.7 1.7-.7 2.2 0 .5-.7 1.6-.7 2.2 0 .6.7.5 1.7-.2 2.4L11.7 16.5l-2-1.9c-.7-.7-.8-1.7-.2-2.4Z" fill="currentColor" stroke="none"/></svg>
+                <span data-i18n="bottomKofiBtn">Support on Ko-fi</span>
+              </a>
               <a href="https://github.com/irvingngr/alien-cockpit/releases" class="btn btn-secondary" id="all-releases-btn" target="_blank" rel="noopener noreferrer" data-i18n="allReleasesBtn">
                 All Releases
               </a>
@@ -362,19 +374,19 @@
     <div class="container">
       <div class="footer-top">
         <a href="#top" class="brand-link">
-          <img src="assets/icon.png" alt="Cockpit Icon" class="brand-mark" width="24" height="24" />
-          <span class="brand-name">COCKPIT</span>
+          <img src="assets/icon.png" alt="Alien Cockpit Icon" class="brand-mark" width="24" height="24" />
+          <span class="brand-name">ALIEN COCKPIT</span>
         </a>
         <div class="footer-links">
           <a href="https://github.com/irvingngr/alien-cockpit" target="_blank" rel="noopener noreferrer">GitHub</a>
           <a href="https://github.com/irvingngr/alien-cockpit/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Releases</a>
-          <a href="https://github.com/irvingngr/alien-cockpit/issues" target="_blank" rel="noopener noreferrer" data-i18n="footerIssues">Issues</a>
+          <a href="https://ko-fi.com/irvingngr" target="_blank" rel="noopener noreferrer" data-i18n="footerKofi">Support on Ko-fi</a>
           <a href="https://github.com/irvingngr/alien-cockpit/blob/master/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
           <a href="https://ngservers.net" target="_blank" rel="noopener noreferrer">Irving Ngr</a>
         </div>
       </div>
       <p class="footer-disclaimer" data-i18n="footerDisclaimer">
-        Independent open-source software crafted by Irving Ngr and released under the MIT License. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. Provided &ldquo;as is&rdquo; without warranty of any kind.
+        Alien Cockpit is independent open-source software crafted by Irving Ngr and released under the MIT License. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. Provided &ldquo;as is&rdquo; without warranty of any kind.
       </p>
     </div>
   </footer>

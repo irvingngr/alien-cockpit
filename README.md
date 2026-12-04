@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/icon.png" alt="Cockpit Icon" width="110" />
+  <img src="docs/assets/cockpit-logo.png" alt="Alien Cockpit Logo" width="220" />
 </p>
 
-<h1 align="center">Cockpit</h1>
+<h1 align="center">Alien Cockpit</h1>
 
 <p align="center">
   <strong>Ultra-Lightweight Windows 11 RGB Lighting, Thermal, Fan &amp; Battery Command Center</strong>
@@ -11,34 +11,40 @@
 <p align="center">
   <a href="https://irvingngr.github.io/alien-cockpit/"><strong>Official Website</strong></a> &bull;
   <a href="https://github.com/irvingngr/alien-cockpit/releases/latest"><strong>Download Latest Release</strong></a> &bull;
-  <a href="https://github.com/irvingngr/alien-cockpit/issues"><strong>Report an Issue</strong></a>
+  <a href="https://ko-fi.com/irvingngr"><strong>Support on Ko-fi</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/irvingngr">
+    <img src="https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Alien Cockpit on Ko-fi" />
+  </a>
 </p>
 
 ---
 
-**Cockpit** is an independent, open-source command center for **Windows 11** built as a modern, ultra-lightweight native C++20 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools). Unlike bloated vendor suites, Cockpit consumes **minimal RAM and near-0% idle CPU** with **zero background telemetry or updater services**, compiled into a **single portable `.exe`** with a crisp PerMonitorV2 WebView2 interface.
+**Alien Cockpit** is an independent, open-source command center for **Windows 11** built as a modern, ultra-lightweight native C++20 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools). Unlike bloated vendor suites, Alien Cockpit consumes **minimal RAM and near-0% idle CPU** with **zero background telemetry or updater services**, compiled into a **single portable `.exe`** with a crisp PerMonitorV2 WebView2 interface.
 
 <p align="center">
-  <img src="docs/assets/screenshots/performance.webp" alt="Cockpit Performance and System Telemetry" width="860" />
+  <img src="docs/assets/screenshots/performance.png" alt="Alien Cockpit Performance and System Telemetry" width="860" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/lighting-keyboard.webp" alt="Cockpit RGB Lighting Studio" width="860" />
+  <img src="docs/assets/screenshots/lighting-keyboard.png" alt="Alien Cockpit RGB Lighting Studio" width="860" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/thermals.webp" alt="Cockpit Thermals and Cooling Fan Telemetry" width="860" />
+  <img src="docs/assets/screenshots/thermals.png" alt="Alien Cockpit Thermals and Cooling Fan Telemetry" width="860" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/battery.webp" alt="Cockpit Power and Connected Devices Battery" width="860" />
+  <img src="docs/assets/screenshots/battery.png" alt="Alien Cockpit Power and Connected Devices Battery" width="860" />
 </p>
 
 ---
 
 ## Quick Installation (No Building Required)
 
-You do **not** need Visual Studio or any compiler to use Cockpit:
+You do **not** need Visual Studio or any compiler to use Alien Cockpit:
 
 1. Visit the [**Official Website**](https://irvingngr.github.io/alien-cockpit/) or open [**GitHub Releases**](https://github.com/irvingngr/alien-cockpit/releases/latest).
 2. Download the latest standalone **`AlienCockpit.exe`** (or `AlienCockpit-v*.zip`).
@@ -67,6 +73,18 @@ You do **not** need Visual Studio or any compiler to use Cockpit:
 - **Profiles & Windows 11 Native Integration**
   - Create, rename, duplicate, and auto-switch custom lighting/thermal profiles per app or power state.
   - **Start with Windows 11** (`--minimized` support), **Always Run as Administrator** (elevated logon task option), low-battery keyboard matrix alert, immersive dark window frame, and **PerMonitorV2** High-DPI sharpness.
+
+---
+
+## Support the Project
+
+Alien Cockpit is free and open-source software maintained independently. If it helps keep your system fast and clutter-free, consider supporting ongoing development:
+
+<p align="left">
+  <a href="https://ko-fi.com/irvingngr">
+    <img src="https://img.shields.io/badge/Buy%20me%20a%20coffee%20on-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support on Ko-fi" />
+  </a>
+</p>
 
 ---
 
@@ -105,7 +123,7 @@ You do **not** need Visual Studio or any compiler to use Cockpit:
 
 ## Disclaimer
 
-**Cockpit** is an independent open-source project provided **"as is"**, without warranty of any kind. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. The developer is **not responsible** for any hardware damage, LED wear, thermal issues, or other damage resulting from its use.
+**Alien Cockpit** is an independent open-source project provided **"as is"**, without warranty of any kind. Not affiliated with, endorsed by, or sponsored by any PC or peripheral hardware manufacturer. The developer is **not responsible** for any hardware damage, LED wear, thermal issues, or other damage resulting from its use.
 
 ---
 
