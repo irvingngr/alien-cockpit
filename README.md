@@ -40,6 +40,18 @@
   <img src="docs/assets/screenshots/battery.png" alt="Alien Cockpit Power and Connected Devices Battery" width="860" />
 </p>
 
+<p align="center">
+  <img src="docs/assets/screenshots/tray-hud.png" alt="Alien Cockpit Dark Glass System Tray Hover HUD" width="440" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/system-boot.png" alt="Alien Cockpit System Settings and Copilot Key Remapper" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/about.png" alt="Alien Cockpit About, 1-Click Auto-Updater and Companion Tools" width="860" />
+</p>
+
 ---
 
 ## Quick Installation (No Building Required)
@@ -59,9 +71,9 @@ You do **not** need Visual Studio or any compiler to use Alien Cockpit:
 - **Single-File Portable Executable**: Native C++20 core with embedded WebView2 UI assets and device mappings — zero loose folders, minimal memory footprint, and near-0% idle CPU.
 - **1-Click Automatic GitHub Updater**: Built-in WinHTTP updater checks GitHub Releases automatically, downloads and verifies the new standalone `AlienCockpit.exe`, replaces the binary in-place from your current folder, and relaunches seamlessly.
 - **Force Remap Copilot (`CP`) Key**: Low-level keyboard hook overrides the hardware `CP` key to launch any `.exe`, shortcut, or Alien Cockpit itself (suppressing Windows' native Copilot/Start Menu behavior).
-- **System Tray Connected Device Battery Status**
-  - **Mouse Over**: Multi-line hover tooltip showing lighting status and live battery percentage for your laptop and every connected wireless peripheral.
-  - **Right-Click Menu**: Live **Battery Status** section listing all connected devices (with charging/AC status); click any entry to jump straight to **Power & Battery**.
+- **Dark Glass System Tray HUD & Custom Context Menu**
+  - **Mouse Over (Hover HUD Card)**: Floating dark glass Windows 11 card displaying lighting status, live `CPU · GPU · RAM · °C` telemetry, and color-coded mini battery bars with vector device icons for every connected device.
+  - **Right-Click Popup Menu**: Custom rounded dark glass menu with live telemetry header, **Quick Jump...** flyout, interactive connected battery bars, **Lights Enabled** toggle, **Thermal Mode** & **Lighting Profile** flyout submenus, **Check for Updates...**, and **Support me on Ko-fi**.
 - **30 FPS Visual RGB Lighting Studio**
   - Interactive **Full-Size Keyboard** (with Numpad & Power Button), **10-LED RGB Touchpad**, **Wireless Gaming Mouse**, and **45-LED Chassis & Zones** visual maps reflecting live hardware state.
   - Individual **Key / Zone Brightness** alongside global **Master Brightness**, plus customizable **Startup Keyboard Intro Animations**.
@@ -71,10 +83,16 @@ You do **not** need Visual Studio or any compiler to use Alien Cockpit:
   - Real-time CPU, GPU, DDR5 Memory / XMP, and NVMe Storage gauges paired with one-click hardware BIOS thermal modes (`Battery`, `Quiet`, `Balanced`, `Performance`, `Overdrive`, `Custom`).
   - Live monitoring of 12+ ESIF thermal sensors, multi-fan RPM gauges, and interactive drag-and-drop custom fan curves.
 - **Unified Wireless Battery Telemetry**
-  - Displays real-time laptop battery percentage and charging status alongside wireless controllers (Xbox, DualSense, DualShock 4), gaming headsets, Bluetooth devices, and HID wireless mice.
-- **Profiles & Windows 11 Native Integration**
+  - Displays real-time laptop battery percentage and charging status alongside wireless controllers (Xbox, DualSense / DualSense Edge, Bluetooth & generic PS4 controllers), gaming headsets, Bluetooth devices, and HID wireless mice.
+- **Profiles, Dedicated About Tab & Windows 11 Native Integration**
   - Create, rename, duplicate, and auto-switch custom lighting/thermal profiles per app or power state.
   - **Start with Windows 11** (`--minimized` support), **Always Run as Administrator** (elevated logon task option), low-battery keyboard matrix alert, immersive dark window frame, and **PerMonitorV2** High-DPI sharpness.
+
+---
+
+## Companion Open-Source Project
+
+Check out [**Gamer CP (Gamer Control Panel)**](https://irvingngr.github.io/gamercp/) ([GitHub](https://github.com/irvingngr/gamercp)) — another lightweight open-source Windows 10/11 tool suite by Irving Ngr featuring a live Hardware Monitor, customizable floating FPS Overlay, Grouped Process & Firewall Blocker, Startup & Hosts Manager, and native Windows visual mods.
 
 ---
 
