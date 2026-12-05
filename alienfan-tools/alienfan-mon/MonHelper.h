@@ -15,7 +15,7 @@ private:
 	void ToggleMode();
 	GUID* sch_guid, perfset;
 public:
-	mutable std::mutex dataMutex;
+	mutable std::recursive_mutex dataMutex;
 	AlienFan_SDK::Control* acpi;
 	bool inControl = true;
 	map<byte,WORD> lastBoost, fanRpm;

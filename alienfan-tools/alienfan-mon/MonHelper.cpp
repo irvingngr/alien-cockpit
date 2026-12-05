@@ -37,7 +37,8 @@ MonHelper::~MonHelper() {
 
 void MonHelper::SetOC(bool force)
 {
-	if (!acpi || !acpi->isSupported) return;
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	if (!acpi || !acpi->isSupported || !fan_conf || !fan_conf->lastProf) return;
 	if (fan_conf->ocEnable || force) {
 		if (acpi->isTcc && fan_conf->lastProf->currentTCC > 0) {
 			acpi->SetTCC(fan_conf->lastProf->currentTCC);
@@ -49,6 +50,7 @@ void MonHelper::SetOC(bool force)
 }
 
 void MonHelper::ResetBoost() {
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
 	lastBoost.clear();
 	if (!acpi || !acpi->isSupported) return;
 	if (!powerMode) {
@@ -62,7 +64,7 @@ void MonHelper::ResetBoost() {
 void MonHelper::Run() {
 	if (!acpi || !acpi->isSupported) return;
 	if (!powerMode && !monThread) {
-		monThread = new ThreadHelper(CMonProc, this, fan_conf->pollingRate, THREAD_PRIORITY_NORMAL/*THREAD_PRIORITY_BELOW_NORMAL*/);
+		monThread = new ThreadHelper(CMonProc, this, fan_conf ? fan_conf->pollingRate : 750, THREAD_PRIORITY_NORMAL/*THREAD_PRIORITY_BELOW_NORMAL*/);
 		DebugPrint("Mon thread start.\n");
 	}
 }
@@ -86,6 +88,7 @@ void MonHelper::ToggleMode() {
 }
 
 void MonHelper::Start() {
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
 	if (!acpi || !acpi->isSupported) return;
 	SetOC();
 	SetCurrentMode();
@@ -96,20 +99,24 @@ void MonHelper::Start() {
 
 void MonHelper::Stop() {
 	Finish();
-	if (acpi && acpi->isSupported && fan_conf->keepSystem)
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	if (acpi && acpi->isSupported && fan_conf && fan_conf->keepSystem)
 		SetCurrentMode(oldPower);
 	stopped = true;
 }
 
 void MonHelper::SetCurrentMode(int newMode) {
-	if (!acpi || !acpi->isSupported || powerSize == 0) return;
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	if (!acpi || !acpi->isSupported || powerSize == 0 || acpi->powers.empty()) return;
 	if (newMode < 0) {
+		if (!fan_conf || !fan_conf->lastProf) return;
 		newMode = fan_conf->lastProf->gmodeStage ? powerSize :
 			fan_conf->acPower ? fan_conf->lastProf->powerStage : fan_conf->lastProf->powerStageDC;
 	}
+	if (newMode < 0) newMode = 0;
 	bool wasManualFullSpeed = fullSpeedManual;
 	if (newMode != powerMode || wasManualFullSpeed) {
-		if (newMode < powerSize) {
+		if (newMode < (int)powerSize && newMode < (int)acpi->powers.size()) {
 			fullSpeedManual = false;
 			if (powerMode == powerSize || (acpi->isGmode && acpi->GetGMode() > 0)) {
 				acpi->SetGMode(0);
@@ -131,13 +138,14 @@ void MonHelper::SetCurrentMode(int newMode) {
 				return;
 			}
 		}
-		powerMode = newMode;
+		powerMode = (WORD)newMode;
 		ToggleMode();
 	}
 }
 
 void MonHelper::SetFullSpeed() {
-	if (!acpi || !acpi->isSupported || powerSize == 0) return;
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	if (!acpi || !acpi->isSupported || powerSize == 0 || acpi->powers.empty() || !fan_conf || !fan_conf->lastProf) return;
 	fan_conf->lastProf->gmodeStage = true;
 	if (acpi->isGmode) {
 		fullSpeedManual = false;
@@ -198,7 +206,8 @@ int MonHelper::GetPowerMode() {
 }
 
 void MonHelper::SetPowerMode(byte newMode) {
-	if (!acpi || !acpi->isSupported || powerSize == 0) return;
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	if (!acpi || !acpi->isSupported || powerSize == 0 || !fan_conf || !fan_conf->lastProf) return;
 	fullSpeedManual = false;
 	if (newMode < powerSize) {
 		if (fan_conf->acPower)
@@ -211,6 +220,7 @@ void MonHelper::SetPowerMode(byte newMode) {
 }
 
 void MonHelper::SetCpuModes() {
+	if (!fan_conf || !fan_conf->lastProf) return;
 	if (PowerGetActiveScheme(NULL, &sch_guid) == ERROR_SUCCESS && sch_guid) {
 		PowerWriteACValueIndex(NULL, sch_guid, &GUID_PROCESSOR_SETTINGS_SUBGROUP, &perfset, fan_conf->lastProf->acMode);
 		PowerWriteDCValueIndex(NULL, sch_guid, &GUID_PROCESSOR_SETTINGS_SUBGROUP, &perfset, fan_conf->lastProf->dcMode);
@@ -306,7 +316,7 @@ int MonHelper::GetFanRPM(int fanID) {
 
 WORD MonHelper::GetSensorData(bool forced) {
 	if (!acpi || !acpi->isSupported) return 0;
-	std::lock_guard<std::mutex> lock(dataMutex);
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
 	// update values:
 	if (forced || !monThread) {
 		// temps..
@@ -332,7 +342,7 @@ WORD MonHelper::GetSensorData(bool forced) {
 }
 
 void MonHelper::GetTelemetrySnapshot(map<WORD, short>& outSen, map<WORD, short>& outMax, vector<pair<byte, pair<WORD, byte>>>& outFans) {
-	std::lock_guard<std::mutex> lock(dataMutex);
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
 	outSen = senValues;
 	outMax = maxTemps;
 	outFans.clear();
@@ -368,7 +378,7 @@ void CMonProc(LPVOID param) {
 				byte fanID = cIter.first;
 				int curBoost = 0;
 				{
-					std::lock_guard<std::mutex> lock(src->dataMutex);
+					std::lock_guard<std::recursive_mutex> lock(src->dataMutex);
 					for (auto fIter = cIter.second.begin(); fIter != cIter.second.end(); fIter++) {
 						if (fIter->second.active) {
 							sen_block* cur = &fIter->second;

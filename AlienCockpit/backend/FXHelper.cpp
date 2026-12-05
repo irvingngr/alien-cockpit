@@ -383,11 +383,12 @@ void FXHelper::SetLight(DWORD lgh, vector<AlienFX_SDK::Afx_action>* actions)
 }
 
 void FXHelper::SetState(bool force) {
+	if (!conf) return;
 	int oldBr = finalBrightness; bool oldPM = finalPBState;
 	// Lights on state...
 	conf->stateOn = conf->lightsOn && stateScreen && (!conf->offOnBattery || conf->statePower) && stateAction;
 	// Dim state...
-	conf->stateDimmed = conf->dimmed || stateDim || conf->activeProfile->flags & PROF_DIMMED || (conf->dimmedBatt && !conf->statePower);
+	conf->stateDimmed = conf->dimmed || stateDim || (conf->activeProfile && (conf->activeProfile->flags & PROF_DIMMED)) || (conf->dimmedBatt && !conf->statePower);
 	// Brightness
 	finalBrightness = (byte)(conf->stateOn ? conf->stateDimmed ? conf->dimmingPower : conf->fullPower : 0);
 	// Power button state
@@ -403,10 +404,11 @@ void FXHelper::SetState(bool force) {
 }
 
 void FXHelper::UpdateGlobalEffect(AlienFX_SDK::Afx_device* dev, bool reset) {
+	if (!conf || !conf->activeProfile) return;
 	conf->modifyProfile.lockRead();
 
 	for (auto cdev = conf->afx_dev.fxdevs.begin(); cdev != conf->afx_dev.fxdevs.end(); cdev++) {
-		if (cdev->present && cdev->dev->IsHaveGlobal() && (!dev || (dev->devID == cdev->devID))) {
+		if (cdev->present && cdev->dev && cdev->dev->IsHaveGlobal() && (!dev || (dev->devID == cdev->devID))) {
 			if (!reset && conf->activeProfile->effects[cdev->devID].size()) {
 				for (auto it = conf->activeProfile->effects[cdev->devID].begin(); it != conf->activeProfile->effects[cdev->devID].end(); it++) {
 					cdev->dev->SetGlobalEffects(it->globalEffect, it->globalMode, it->colorMode, it->globalDelay,
@@ -424,6 +426,13 @@ void FXHelper::UpdateGlobalEffect(AlienFX_SDK::Afx_device* dev, bool reset) {
 }
 
 void FXHelper::Start() {
+	if (conf) {
+		for (auto& d : conf->afx_dev.fxdevs) {
+			if (d.dev) {
+				d.dev->abortRequested.store(false, std::memory_order_release);
+			}
+		}
+	}
 	updateAllowed = true;
 	SetState(true);
 	ClearAndRefresh();

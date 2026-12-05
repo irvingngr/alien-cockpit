@@ -187,6 +187,7 @@ static bool OverlappedReadOnce(HANDLE hDev, std::vector<BYTE>& inBuf, DWORD time
             ok = GetOverlappedResult(hDev, &ov, &readBytes, FALSE);
         } else {
             CancelIoEx(hDev, &ov);
+            GetOverlappedResult(hDev, &ov, &readBytes, TRUE);
             ok = FALSE;
         }
     }
@@ -208,6 +209,7 @@ static bool OverlappedWriteAndRead(HANDLE hDev, const std::vector<BYTE>& outBuf,
             wOk = GetOverlappedResult(hDev, &ovW, &written, FALSE);
         } else {
             CancelIoEx(hDev, &ovW);
+            GetOverlappedResult(hDev, &ovW, &written, TRUE);
             wOk = FALSE;
         }
     }
@@ -226,6 +228,7 @@ static bool OverlappedWriteAndRead(HANDLE hDev, const std::vector<BYTE>& outBuf,
             rOk = GetOverlappedResult(hDev, &ovR, &readBytes, FALSE);
         } else {
             CancelIoEx(hDev, &ovR);
+            GetOverlappedResult(hDev, &ovR, &readBytes, TRUE);
             rOk = FALSE;
         }
     }
@@ -329,9 +332,53 @@ static void QuerySonyAndHidppBatteries(std::vector<BatteryDeviceInfo>& result) {
             continue;
 
         std::string pathLow = ToLowerAscii(WideToUtf8(detail->DevicePath));
-        bool isSony = (pathLow.find("vid_054c") != std::string::npos);
-        bool isLogiAstro = (pathLow.find("vid_046d") != std::string::npos || pathLow.find("vid_9886") != std::string::npos);
-        if (!isSony && !isLogiAstro) continue;
+
+        // Fast metadata-only open first so we never miss Windows 11 Bluetooth HID paths (vid&0002054c) or generic PS4 VIDs
+        HANDLE hMeta = CreateFileW(detail->DevicePath, 0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (hMeta == INVALID_HANDLE_VALUE) continue;
+
+        HIDD_ATTRIBUTES attrs{ sizeof(HIDD_ATTRIBUTES) };
+        HIDP_CAPS caps{};
+        PHIDP_PREPARSED_DATA prep = nullptr;
+        bool hasAttrs = HidD_GetAttributes(hMeta, &attrs) != FALSE;
+        bool hasCaps = HidD_GetPreparsedData(hMeta, &prep) && prep && (HidP_GetCaps(prep, &caps) == HIDP_STATUS_SUCCESS);
+        if (prep) HidD_FreePreparsedData(prep);
+
+        wchar_t prodW[128]{};
+        std::string devName;
+        if (HidD_GetProductString(hMeta, prodW, sizeof(prodW)) && prodW[0] != L'\0') {
+            devName = WideToUtf8(prodW);
+        }
+        CloseHandle(hMeta);
+
+        if (!hasAttrs || !hasCaps) continue;
+
+        if (devName.empty()) {
+            devName = ResolveParentUsbName(devData.DevInst);
+        }
+        std::string nameLow = ToLowerAscii(devName);
+
+        bool isGamepad = (caps.UsagePage == 0x01 && (caps.Usage == 0x05 || caps.Usage == 0x04));
+        bool isDS5 = (attrs.VendorID == 0x054C && (attrs.ProductID == 0x0CE6 || attrs.ProductID == 0x0DF2));
+        bool isOfficialDS4 = (attrs.VendorID == 0x054C && (attrs.ProductID == 0x05C4 || attrs.ProductID == 0x09CC || attrs.ProductID == 0x0BA0));
+        bool isKnownThirdPartyPs4Vid =
+            (attrs.VendorID == 0x0F0D || attrs.VendorID == 0x146B || attrs.VendorID == 0x1532 ||
+             attrs.VendorID == 0x20D6 || attrs.VendorID == 0x2563 || attrs.VendorID == 0x7545 ||
+             attrs.VendorID == 0x0C12 || attrs.VendorID == 0x11C0 || attrs.VendorID == 0x2C22 ||
+             attrs.VendorID == 0x0E6F || attrs.VendorID == 0x24C6);
+        bool isGenericPS4 = isGamepad && caps.InputReportByteLength >= 64 && !isDS5 && !isOfficialDS4 &&
+            (attrs.VendorID == 0x054C ||
+             nameLow.find("wireless controller") != std::string::npos ||
+             nameLow.find("dualshock") != std::string::npos ||
+             nameLow.find("ps4") != std::string::npos ||
+             nameLow.find("playstation") != std::string::npos ||
+             isKnownThirdPartyPs4Vid);
+        bool isLogiAstro = (attrs.VendorID == 0x046D || attrs.VendorID == 0x9886) &&
+            caps.UsagePage == 0xFF00 &&
+            caps.OutputReportByteLength >= 20 && caps.InputReportByteLength >= 20;
+
+        if (!isDS5 && !isOfficialDS4 && !isGenericPS4 && !isLogiAstro) continue;
 
         HANDLE hDev = CreateFileW(detail->DevicePath, GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -342,76 +389,80 @@ static void QuerySonyAndHidppBatteries(std::vector<BatteryDeviceInfo>& result) {
         }
         if (hDev == INVALID_HANDLE_VALUE) continue;
 
-        HIDD_ATTRIBUTES attrs{ sizeof(HIDD_ATTRIBUTES) };
-        HIDP_CAPS caps{};
-        PHIDP_PREPARSED_DATA prep = nullptr;
-        bool hasAttrs = HidD_GetAttributes(hDev, &attrs) != FALSE;
-        bool hasCaps = HidD_GetPreparsedData(hDev, &prep) && prep && (HidP_GetCaps(prep, &caps) == HIDP_STATUS_SUCCESS);
-        if (prep) HidD_FreePreparsedData(prep);
-        if (!hasAttrs || !hasCaps) {
-            CloseHandle(hDev);
-            continue;
-        }
+        // Sony DualSense, DualShock 4 & Generic Bluetooth/USB PS4 Controllers
+        if ((isDS5 || isOfficialDS4 || isGenericPS4) && caps.InputReportByteLength >= 64) {
+            bool isBt = (caps.InputReportByteLength > 64) ||
+                        (pathLow.find("00001124") != std::string::npos) ||
+                        (pathLow.find("bth") != std::string::npos);
 
-        wchar_t prodW[128]{};
-        std::string devName = ResolveParentUsbName(devData.DevInst);
-        if (HidD_GetProductString(hDev, prodW, sizeof(prodW)) && prodW[0] != L'\0') {
-            devName = WideToUtf8(prodW);
-        }
+            if (isBt) {
+                // Reading calibration feature report switches BT DS5 (0x05) and BT DS4/generic PS4 (0x02)
+                // from basic 10-byte report 0x01 into full 78-byte report 0x31/0x11 with battery data.
+                size_t featLen = caps.FeatureReportByteLength > 0 ? caps.FeatureReportByteLength : 64;
+                std::vector<BYTE> feat(featLen, 0);
+                feat[0] = isDS5 ? 0x05 : 0x02;
+                HidD_GetFeature(hDev, feat.data(), static_cast<ULONG>(feat.size()));
+            }
 
-        // Sony DualSense (0x0CE6, 0x0DF2) & DualShock 4 (0x05C4, 0x09CC, 0x0BA0)
-        if (attrs.VendorID == 0x054C && caps.InputReportByteLength >= 64) {
-            bool isDS5 = (attrs.ProductID == 0x0CE6 || attrs.ProductID == 0x0DF2);
-            bool isDS4 = (attrs.ProductID == 0x05C4 || attrs.ProductID == 0x09CC || attrs.ProductID == 0x0BA0);
-            if (isDS5 || isDS4) {
-                bool isBt = (caps.InputReportByteLength > 64);
+            int pct = -1;
+            bool charging = false;
+            bool cableConnected = !isBt;
+
+            for (int attempt = 0; attempt < 4; ++attempt) {
                 std::vector<BYTE> rpt(caps.InputReportByteLength, 0);
-                if (isDS5 && isBt) {
-                    std::vector<BYTE> feat(caps.FeatureReportByteLength > 0 ? caps.FeatureReportByteLength : 64, 0);
-                    feat[0] = 0x05;
-                    HidD_GetFeature(hDev, feat.data(), static_cast<ULONG>(feat.size()));
-                    rpt[0] = 0x31;
-                } else {
-                    rpt[0] = isBt ? 0x11 : 0x01;
-                }
+                rpt[0] = isBt ? (isDS5 ? 0x31 : 0x11) : 0x01;
+                if (!OverlappedReadOnce(hDev, rpt, 65)) break;
 
-                if (OverlappedReadOnce(hDev, rpt, 45)) {
-                    int pct = -1;
-                    bool charging = false;
-                    if (isDS5) {
-                        size_t off = (rpt[0] == 0x31) ? 54 : 53;
-                        if (off < rpt.size()) {
-                            BYTE raw = rpt[off] & 0x0F;
-                            BYTE st = (rpt[off] >> 4) & 0x0F;
-                            charging = (st == 0x01);
-                            pct = (st == 0x02) ? 100 : std::clamp(static_cast<int>(raw) * 10 + 5, 5, 100);
-                        }
-                    } else {
-                        size_t off = (rpt[0] == 0x11) ? 32 : 30;
-                        if (off < rpt.size()) {
-                            charging = (rpt[off] & 0x10) != 0;
-                            BYTE raw = rpt[off] & 0x0F;
-                            pct = charging ? std::clamp(static_cast<int>(raw) * 10, 0, 100) : std::clamp(static_cast<int>(raw) * 10 + 5, 5, 100);
-                        }
+                if (isDS5) {
+                    if (isBt && rpt[0] != 0x31) continue;
+                    size_t off = (rpt[0] == 0x31) ? 54 : 53;
+                    if (off < rpt.size()) {
+                        BYTE raw = rpt[off] & 0x0F;
+                        BYTE st = (rpt[off] >> 4) & 0x0F;
+                        charging = (st == 0x01);
+                        cableConnected = (st == 0x01 || st == 0x02 || !isBt);
+                        pct = (st == 0x02) ? 100 : std::clamp(static_cast<int>(raw) * 10 + 5, 5, 100);
+                        break;
                     }
-                    if (pct >= 0) {
-                        if (devName.empty()) devName = isDS5 ? "Sony DualSense Controller" : "Sony DualShock 4 Controller";
-                        BatteryDeviceInfo info;
-                        info.id = "sony-" + std::to_string(attrs.ProductID);
-                        info.name = devName;
-                        info.type = "controller";
-                        info.percentage = pct;
-                        info.charging = charging;
-                        info.acOnline = !isBt;
-                        AddUniqueBattery(result, info);
+                } else {
+                    if (isBt && rpt[0] != 0x11) continue;
+                    size_t off = (rpt[0] == 0x11) ? 32 : 30;
+                    if (off < rpt.size()) {
+                        BYTE status = rpt[off];
+                        bool cable = (status & 0x10) != 0;
+                        int raw = static_cast<int>(status & 0x0F);
+                        if (cable) {
+                            charging = (raw < 10);
+                            cableConnected = true;
+                            pct = (raw >= 10) ? 100 : std::clamp(raw * 10, 0, 100);
+                        } else {
+                            charging = false;
+                            cableConnected = false;
+                            pct = (raw >= 9) ? 100 : std::clamp((raw + 1) * 10, 10, 100);
+                        }
+                        break;
                     }
                 }
             }
+
+            if (pct >= 0) {
+                if (devName.empty()) {
+                    devName = isDS5 ? "Sony DualSense Controller" : "PS4 Controller";
+                } else if (nameLow == "wireless controller") {
+                    devName = isDS5 ? "DualSense Wireless Controller" : "PS4 Wireless Controller";
+                }
+                BatteryDeviceInfo info;
+                info.id = "ps-" + std::to_string(attrs.VendorID) + "-" + std::to_string(attrs.ProductID);
+                info.name = devName;
+                info.type = "controller";
+                info.percentage = pct;
+                info.charging = charging;
+                info.acOnline = cableConnected;
+                AddUniqueBattery(result, info);
+            }
         }
         // Logitech / Astro HID++ 2.0 (VID_046D, VID_9886)
-        else if ((attrs.VendorID == 0x046D || attrs.VendorID == 0x9886) &&
-                 canRW && caps.UsagePage == 0xFF00 &&
-                 caps.OutputReportByteLength >= 20 && caps.InputReportByteLength >= 20) {
+        else if (isLogiAstro && canRW) {
             const BYTE devIndices[] = { 0xFF, 0x01, 0x02 };
             const WORD features[] = { 0x1004, 0x1000 };
             for (BYTE dIdx : devIndices) {

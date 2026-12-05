@@ -24,6 +24,7 @@
 #include "ConfigFan.h"
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -66,6 +67,8 @@ static HANDLE g_hMutex = nullptr;
 static const UINT_PTR TIMER_TELEMETRY = 1;
 static const UINT_PTR TIMER_EFFECTS = 2;
 static const UINT_PTR TIMER_TRAY_RETRY = 3;
+static const UINT_PTR TIMER_DEVCHANGE_RESCAN = 4;
+static bool g_inPowerTransition = false;
 static const UINT WM_APP_WINDOW_DRAG = WM_APP + 10;
 static const UINT WM_APP_SYNC_TRAY = WM_APP + 11;
 static const UINT WM_APP_POST_UI_JSON = WM_APP + 12;
@@ -1347,31 +1350,44 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             } else {
                 InitTrayIcon(hwnd);
             }
+        } else if (wParam == TIMER_DEVCHANGE_RESCAN) {
+            KillTimer(hwnd, TIMER_DEVCHANGE_RESCAN);
+            if (conf && fxhl && !g_exiting.load(std::memory_order_acquire)) {
+                fxhl->Stop();
+                bool changed = conf->afx_dev.AlienFXEnumDevices(mon ? mon->acpi : nullptr);
+                if (changed) {
+                    EnsureDefaultDeviceMappings();
+                }
+                fxhl->Start();
+                if (changed && g_webview) {
+                    PostJsonToUI(CockpitBridge::BuildFullStateJson());
+                }
+                UpdateTrayIconAndTooltip(true);
+            }
         }
         return 0;
 
     case WM_DEVICECHANGE:
         if (conf && fxhl && !g_exiting.load(std::memory_order_acquire) && wParam == 0x0007 /* DBT_DEVNODES_CHANGED */) {
-            if (conf->afx_dev.AlienFXEnumDevices(mon ? mon->acpi : nullptr)) {
-                EnsureDefaultDeviceMappings();
-                fxhl->ClearAndRefresh(true);
-                if (g_webview) {
-                    PostJsonToUI(CockpitBridge::BuildFullStateJson());
-                }
+            // Debounce hardware rescan so AC plug-in / USB-BT device storms never race with CLightsProc worker threads
+            SetTimer(hwnd, TIMER_DEVCHANGE_RESCAN, 650, nullptr);
+            if (g_telemetryBatteryWakeEvent) {
+                SetEvent(g_telemetryBatteryWakeEvent);
             }
-            UpdateTrayIconAndTooltip(true);
         }
         break;
 
     case WM_POWERBROADCAST:
-        if (!g_exiting.load(std::memory_order_acquire) &&
+        if (!g_exiting.load(std::memory_order_acquire) && !g_inPowerTransition &&
             (wParam == PBT_APMPOWERSTATUSCHANGE || wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)) {
+            g_inPowerTransition = true;
             if (eve) eve->ChangePowerState();
             if (fxhl) fxhl->SetState(true);
             UpdateTrayIconAndTooltip(true);
             if (g_webview) {
                 PostJsonToUI(CockpitBridge::BuildFullStateJson());
             }
+            g_inPowerTransition = false;
         }
         return TRUE;
 
@@ -1447,6 +1463,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         KillTimer(hwnd, TIMER_TELEMETRY);
         KillTimer(hwnd, TIMER_EFFECTS);
         KillTimer(hwnd, TIMER_TRAY_RETRY);
+        KillTimer(hwnd, TIMER_DEVCHANGE_RESCAN);
         if (g_kbdHook) {
             UnhookWindowsHookEx(g_kbdHook);
             g_kbdHook = nullptr;
@@ -1463,8 +1480,39 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static LONG WINAPI AlienCockpitCrashFilter(EXCEPTION_POINTERS* ep) {
+    wchar_t appData[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, appData)) && appData[0] != L'\0') {
+        std::wstring dir = std::wstring(appData) + L"\\AlienCockpit";
+        SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+        std::wstring logPath = dir + L"\\crash.log";
+        HANDLE hFile = CreateFileW(logPath.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hFile != INVALID_HANDLE_VALUE) {
+            SYSTEMTIME st{};
+            GetLocalTime(&st);
+            DWORD code = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionCode : 0;
+            void* addr = (ep && ep->ExceptionRecord) ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+            uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+            uintptr_t rva = (reinterpret_cast<uintptr_t>(addr) >= base) ? (reinterpret_cast<uintptr_t>(addr) - base) : 0;
+            char line[256]{};
+            int n = snprintf(line, sizeof(line),
+                "[%04u-%02u-%02u %02u:%02u:%02u] v%s crash: code=0x%08lX addr=%p rva=0x%llX\r\n",
+                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                ALIENCOCKPIT_VERSION, static_cast<unsigned long>(code), addr,
+                static_cast<unsigned long long>(rva));
+            if (n > 0) {
+                DWORD written = 0;
+                WriteFile(hFile, line, static_cast<DWORD>(n), &written, nullptr);
+            }
+            CloseHandle(hFile);
+        }
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdShow) {
     hInst = hInstance;
+    SetUnhandledExceptionFilter(AlienCockpitCrashFilter);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
     std::wstring exeDir = GetExeDirectory();

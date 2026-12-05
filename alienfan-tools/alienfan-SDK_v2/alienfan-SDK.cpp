@@ -9,6 +9,8 @@
 
 namespace AlienFan_SDK {
 
+	static std::mutex g_sharedWmiMutex;
+
 	Control::Control() {
 
 #ifdef _TRACE_
@@ -59,7 +61,7 @@ namespace AlienFan_SDK {
 	}
 
 	int Control::CallWMIMethod(byte com, byte arg1, byte arg2) {
-		std::lock_guard<std::mutex> lock(wmiMutex);
+		std::lock_guard<std::mutex> lock(g_sharedWmiMutex);
 		VARIANT result{ VT_I4 };
 		result.intVal = -1;
 		if (sysType >= 0 && m_WbemServices && m_InParamaters && m_instancePath.vt == VT_BSTR && m_instancePath.bstrVal) {
@@ -371,6 +373,7 @@ namespace AlienFan_SDK {
 	}
 
 	Lights::Lights(Control* ac) {
+		std::lock_guard<std::mutex> lock(g_sharedWmiMutex);
 		VariantInit(&m_instancePath);
 		if (ac && ac->isAlienware && ac->m_WbemServices && ac->m_AWCCGetObj &&
 			ac->m_instancePath.vt == VT_BSTR && ac->m_instancePath.bstrVal &&
@@ -384,6 +387,7 @@ namespace AlienFan_SDK {
 	}
 
 	Lights::~Lights() {
+		std::lock_guard<std::mutex> lock(g_sharedWmiMutex);
 		if (m_InParamaters[0]) {
 			m_InParamaters[0]->Release();
 			m_InParamaters[0] = NULL;
@@ -400,6 +404,7 @@ namespace AlienFan_SDK {
 	}
 
 	int Lights::CallWMIMethod(byte com, byte* arg1) {
+		std::lock_guard<std::mutex> lock(g_sharedWmiMutex);
 		int retVal = -1;
 		if (com < 2 && m_InParamaters[com] && m_WbemServices &&
 			m_instancePath.vt == VT_BSTR && m_instancePath.bstrVal) {

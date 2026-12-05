@@ -91,19 +91,23 @@ EventHandler::~EventHandler()
 
 void EventHandler::ChangePowerState()
 {
+	if (!conf) return;
 	SYSTEM_POWER_STATUS state{};
 	if (!GetSystemPowerStatus(&state) || state.ACLineStatus == 255) {
 		return;
 	}
 	bool onAc = (state.ACLineStatus == 1);
 	if (conf->statePower != onAc) {
-		conf->statePower = fan_conf->acPower = onAc;
+		conf->statePower = onAc;
+		if (fan_conf) fan_conf->acPower = onAc;
 		DebugPrint("Power state changed!\n");
 		if (conf->enableProfSwitch && hEvent) {
 			CheckProfileChange();
 			SwitchActiveProfile(conf->activeProfile, true);
-		} else
-			SwitchActiveProfile(conf->SamePower(conf->activeProfile) ? conf->activeProfile : NULL, true);
+		} else {
+			profile* target = (conf->activeProfile && conf->SamePower(conf->activeProfile)) ? conf->activeProfile : NULL;
+			SwitchActiveProfile(target, true);
+		}
 		if (fxhl) {
 			fxhl->SetState(true);
 		}
@@ -127,16 +131,22 @@ void EventHandler::SetDisplayFreq(int freq) {
 
 void EventHandler::SwitchActiveProfile(profile* newID, bool force)
 {
+	if (!conf) return;
 	if (!newID) newID = conf->FindDefaultProfile();
+	if (!newID) return;
 	if (!keyboardSwitchActive && (force || newID != conf->activeProfile)) {
 		profile* oldId = conf->activeProfile;
 		conf->modifyProfile.lockWrite();
 		conf->activeProfile = newID;
-		fan_conf->lastProf = newID->flags & PROF_FANS && (fan_profile*)newID->fansets ? (fan_profile*)newID->fansets : &fan_conf->prof;
+		if (fan_conf) {
+			fan_conf->lastProf = newID->flags & PROF_FANS && (fan_profile*)newID->fansets ? (fan_profile*)newID->fansets : &fan_conf->prof;
+		}
 		conf->modifyProfile.unlockWrite();
-		for (auto& dev : conf->afx_dev.fxdevs) {
-			if (oldId->effects[dev.devID].size() || newID->effects[dev.devID].size()) {
-				fxhl->UpdateGlobalEffect(&dev);
+		if (fxhl) {
+			for (auto& dev : conf->afx_dev.fxdevs) {
+				if ((oldId && !oldId->effects[dev.devID].empty()) || !newID->effects[dev.devID].empty()) {
+					fxhl->UpdateGlobalEffect(&dev);
+				}
 			}
 		}
 		ToggleFans();
@@ -156,18 +166,19 @@ void EventHandler::SwitchActiveProfile(profile* newID, bool force)
 }
 
 void EventHandler::ToggleFans() {
-	if (conf->fanControl && mon) {
+	if (conf && conf->fanControl && mon) {
 		mon->SetCpuModes();
-		mon->SetCurrentMode();
 		if (conf->fansOnBattery || conf->statePower)
 			mon->Start();
-		else
+		else {
+			mon->SetCurrentMode();
 			mon->Stop();
+		}
 	}
 }
 
 void EventHandler::ChangeEffectMode() {
-	fxhl->SetState();
+	if (fxhl) fxhl->SetState();
 	ChangeEffects();
 }
 
