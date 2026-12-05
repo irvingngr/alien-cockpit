@@ -108,6 +108,8 @@ static int g_subHoverIdx = -1;
 static int g_openSubParentIdx = -1;
 static bool g_mainMouseTracking = false;
 static bool g_subMouseTracking = false;
+static HHOOK g_menuMouseHook = nullptr;
+static const UINT WM_APP_DISMISS_MENU = WM_APP + 77;
 
 // Active hover HUD card state
 static HWND g_hoverHwnd = nullptr;
@@ -951,7 +953,34 @@ static void CloseSubMenu() {
     g_subMouseTracking = false;
 }
 
+static LRESULT CALLBACK MenuOutsideClickHook(int nCode, WPARAM wParam, LPARAM lParam) {
+    if (nCode == HC_ACTION && g_mainMenuHwnd && IsWindow(g_mainMenuHwnd)) {
+        if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
+            wParam == WM_MBUTTONDOWN || wParam == WM_NCLBUTTONDOWN ||
+            wParam == WM_NCRBUTTONDOWN) {
+            const auto* ms = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+            POINT pt = ms->pt;
+            RECT mainRc{};
+            GetWindowRect(g_mainMenuHwnd, &mainRc);
+            bool inside = (PtInRect(&mainRc, pt) != FALSE);
+            if (!inside && g_subMenuHwnd && IsWindow(g_subMenuHwnd)) {
+                RECT subRc{};
+                GetWindowRect(g_subMenuHwnd, &subRc);
+                inside = (PtInRect(&subRc, pt) != FALSE);
+            }
+            if (!inside) {
+                PostMessageW(g_mainMenuHwnd, WM_APP_DISMISS_MENU, 0, 0);
+            }
+        }
+    }
+    return CallNextHookEx(g_menuMouseHook, nCode, wParam, lParam);
+}
+
 static void CloseContextMenu() {
+    if (g_menuMouseHook) {
+        UnhookWindowsHookEx(g_menuMouseHook);
+        g_menuMouseHook = nullptr;
+    }
     CloseSubMenu();
     if (g_mainMenuHwnd && IsWindow(g_mainMenuHwnd)) {
         KillTimer(g_mainMenuHwnd, TIMER_MENU_REFRESH);
@@ -961,10 +990,11 @@ static void CloseContextMenu() {
     g_mainItems.clear();
     g_mainHoverIdx = -1;
     g_mainMouseTracking = false;
+    g_menuCallback = nullptr;
 }
 
-static void TriggerItemAction(const std::string& action) {
-    ActionCallback cb = g_menuCallback;
+static void TriggerItemAction(std::string action) {
+    ActionCallback cb = std::move(g_menuCallback);
     CloseContextMenu();
     if (cb && !action.empty()) {
         cb(action);
@@ -1228,6 +1258,10 @@ static LRESULT CALLBACK MainMenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         }
         break;
+
+    case WM_APP_DISMISS_MENU:
+        CloseContextMenu();
+        return 0;
 
     case WM_ACTIVATE:
         if (LOWORD(wParam) == WA_INACTIVE) {
@@ -1672,11 +1706,15 @@ void ShowContextMenu(HWND ownerHwnd, POINT anchorPt, SnapshotProvider provider, 
     if (!g_mainMenuHwnd) return;
 
     ApplyWin11DarkRoundedFrame(g_mainMenuHwnd);
+    if (ownerHwnd) {
+        SetForegroundWindow(ownerHwnd);
+    }
     ShowWindow(g_mainMenuHwnd, SW_SHOW);
     UpdateWindow(g_mainMenuHwnd);
     SetForegroundWindow(g_mainMenuHwnd);
     SetFocus(g_mainMenuHwnd);
     SetTimer(g_mainMenuHwnd, TIMER_MENU_REFRESH, 1000, nullptr);
+    g_menuMouseHook = SetWindowsHookExW(WH_MOUSE_LL, MenuOutsideClickHook, g_hInst, 0);
 }
 
 } // namespace TrayMenu
