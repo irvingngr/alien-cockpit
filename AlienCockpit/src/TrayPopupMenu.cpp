@@ -1534,7 +1534,7 @@ void Init(HINSTANCE hInst) {
     wcMain.style = CS_DROPSHADOW;
     wcMain.lpfnWndProc = MainMenuWndProc;
     wcMain.hInstance = hInst;
-    wcMain.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wcMain.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wcMain.lpszClassName = kMainMenuClass;
     RegisterClassExW(&wcMain);
 
@@ -1543,7 +1543,7 @@ void Init(HINSTANCE hInst) {
     wcSub.style = CS_DROPSHADOW;
     wcSub.lpfnWndProc = SubMenuWndProc;
     wcSub.hInstance = hInst;
-    wcSub.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wcSub.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wcSub.lpszClassName = kSubMenuClass;
     RegisterClassExW(&wcSub);
 
@@ -1552,7 +1552,7 @@ void Init(HINSTANCE hInst) {
     wcHover.style = CS_DROPSHADOW;
     wcHover.lpfnWndProc = HoverCardWndProc;
     wcHover.hInstance = hInst;
-    wcHover.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wcHover.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
     wcHover.lpszClassName = kHoverCardClass;
     RegisterClassExW(&wcHover);
 
