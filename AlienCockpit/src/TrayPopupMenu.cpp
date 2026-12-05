@@ -54,6 +54,7 @@ enum class IconKind {
     Sparkles,
     Gauge,
     Sliders,
+    Info,
     Refresh,
     Kofi,
     CloseX
@@ -463,6 +464,13 @@ static void DrawVectorIcon(Graphics& g, IconKind kind, float cx, float cy, float
         g.FillPolygon(&heartBr, tri, 3);
         break;
     }
+    case IconKind::Info: {
+        g.FillEllipse(&softFill, cx - 6.2f * s, cy - 6.2f * s, 12.4f * s, 12.4f * s);
+        g.DrawEllipse(&pen, cx - 6.2f * s, cy - 6.2f * s, 12.4f * s, 12.4f * s);
+        g.FillEllipse(&fill, cx - 0.9f * s, cy - 3.9f * s, 1.8f * s, 1.8f * s);
+        g.DrawLine(&pen, cx, cy - 0.6f * s, cx, cy + 3.4f * s);
+        break;
+    }
     case IconKind::CloseX: {
         Pen xPen(col, 1.75f * s);
         xPen.SetStartCap(LineCapRound);
@@ -624,6 +632,7 @@ static std::vector<MenuItem> BuildMainMenuItems(const TraySnapshot& snap) {
         addJump(IconKind::Battery,  Color(255, 56, 189, 248),  L"Batteries",        "nav:battery");
         addJump(IconKind::Palette,  Color(255, 168, 85, 247),  L"Profiles",         "nav:profiles");
         addJump(IconKind::Sliders,  Color(255, 148, 163, 184), L"System",           "nav:settings");
+        addJump(IconKind::Info,     Color(255, 56, 189, 248),  L"About",            "nav:about");
 
         items.push_back(std::move(jump));
     }

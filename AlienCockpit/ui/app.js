@@ -3052,6 +3052,22 @@ function initMiscActions() {
     });
   }
 
+  const linkGamercpSite = document.getElementById('link-gamercp-site');
+  if (linkGamercpSite) {
+    linkGamercpSite.addEventListener('click', (e) => {
+      e.preventDefault();
+      sendCommand({ cmd: 'openExternalUrl', url: 'https://irvingngr.github.io/gamercp/' });
+    });
+  }
+
+  const linkGamercpRepo = document.getElementById('link-gamercp-repo');
+  if (linkGamercpRepo) {
+    linkGamercpRepo.addEventListener('click', (e) => {
+      e.preventDefault();
+      sendCommand({ cmd: 'openExternalUrl', url: 'https://github.com/irvingngr/gamercp' });
+    });
+  }
+
   const setCpPath = document.getElementById('set-copilot-path');
   const setCpArgs = document.getElementById('set-copilot-args');
   const saveCopilotInputs = () => {

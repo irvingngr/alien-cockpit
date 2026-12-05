@@ -864,10 +864,10 @@ static void HandleTrayAction(HWND hwnd, const std::string& action) {
             PostJsonToUI(CockpitBridge::BuildFullStateJson());
         }
     } else if (action == "checkUpdate") {
-        g_pendingNavigateTab = "settings";
+        g_pendingNavigateTab = "about";
         ShowMainWindow(hwnd);
         if (g_webview) {
-            PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"settings\"}");
+            PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"about\"}");
             g_pendingNavigateTab.clear();
             g_pendingUpdateCheck = false;
             AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, false);
@@ -1431,10 +1431,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             UpdateTrayIconAndTooltip(false);
             PostJsonToUI(CockpitBridge::BuildFullStateJson());
         } else if (id == IDM_TRAY_CHECK_UPDATE) {
-            g_pendingNavigateTab = "settings";
+            g_pendingNavigateTab = "about";
             ShowMainWindow(hwnd);
             if (g_webview) {
-                PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"settings\"}");
+                PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"about\"}");
                 g_pendingNavigateTab.clear();
                 g_pendingUpdateCheck = false;
                 AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, false);
