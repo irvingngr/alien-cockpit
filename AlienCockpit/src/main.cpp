@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "resource.h"
+#include "TrayPopupMenu.h"
 #include "../backend/alienfx-gui.h"
 #include "../backend/FXHelper.h"
 #include "../backend/EventHandler.h"
@@ -23,6 +24,7 @@
 #include "ConfigFan.h"
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -310,9 +312,7 @@ static void PopulateTrayNotifyData(HWND hwnd) {
 static bool EnsureTrayIconAdded(HWND hwnd) {
     if (!hwnd || g_exiting.load(std::memory_order_acquire)) return false;
     PopulateTrayNotifyData(hwnd);
-    if (!g_nid.szTip[0]) {
-        wcscpy_s(g_nid.szTip, L"AlienCockpit — AWCC Alternative");
-    }
+    g_nid.szTip[0] = L'\0';
     if (Shell_NotifyIconW(NIM_ADD, &g_nid)) {
         g_trayAdded = true;
         KillTimer(hwnd, TIMER_TRAY_RETRY);
@@ -340,15 +340,6 @@ static std::vector<BatteryDeviceInfo> GetBatteriesForTray() {
     return batts;
 }
 
-static std::wstring GetBatteryDeviceIconW(const BatteryDeviceInfo& b) {
-    if (b.type == "system") return L"\U0001F4BB";       // Laptop
-    if (b.type == "controller") return L"\U0001F3AE";   // Gamepad
-    if (b.type == "headset") return L"\U0001F3A7";      // Headphones
-    if (b.type == "mouse") return L"\U0001F5B1";        // Mouse
-    if (b.type == "keyboard") return L"\u2328";         // Keyboard
-    return L"\U0001F50B";                               // Battery / peripheral
-}
-
 static void UpdateTrayIconAndTooltip(bool forceScan = false) {
     if (!conf || g_exiting.load(std::memory_order_acquire) || !mDlg) return;
     if (!g_trayAdded) {
@@ -362,53 +353,8 @@ static void UpdateTrayIconAndTooltip(bool forceScan = false) {
         SetEvent(g_telemetryBatteryWakeEvent);
     }
 
-    bool lightsEffectivelyOn = (conf->lightsOn && conf->stateOn);
-    auto batts = GetBatteriesForTray();
-
-    std::wstring lightsIcon = lightsEffectivelyOn ? L"\U0001F4A1 " : L"\U0001F319 ";
-    std::wstring lightsState = lightsEffectivelyOn ? (conf->stateDimmed ? L"DIM" : L"ON") : L"OFF";
-    std::wstring tip = (batts.size() > 3)
-        ? (lightsIcon + L"AlienCockpit \u2022 " + lightsState)
-        : (lightsIcon + L"AlienCockpit: " + lightsState);
-
-    const size_t kMaxTipLen = 127;
-    size_t shown = 0;
-    for (size_t i = 0; i < batts.size(); ++i) {
-        const auto& b = batts[i];
-        std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
-        std::wstring stateSuffix;
-        if (b.charging) stateSuffix = L" \u26A1";
-        else if (b.acOnline && b.type == "system") stateSuffix = L" (AC)";
-
-        std::wstring label = (b.type == "system") ? L"Laptop" : Utf8ToWide(b.name);
-        if (label.empty()) label = L"Device";
-
-        std::wstring prefix = L"\n" + GetBatteryDeviceIconW(b) + L" ";
-        std::wstring line = prefix + label + L": " + pctStr + stateSuffix;
-        size_t remainingAfter = batts.size() - i - 1;
-        size_t reserve = (remainingAfter > 0) ? 10 : 0;
-
-        if (tip.size() + line.size() + reserve > kMaxTipLen) {
-            std::wstring fixedTail = L": " + pctStr;
-            if (tip.size() + prefix.size() + 4 + fixedTail.size() + reserve <= kMaxTipLen) {
-                size_t maxLabel = kMaxTipLen - tip.size() - prefix.size() - fixedTail.size() - reserve;
-                if (label.size() > maxLabel && maxLabel > 1) {
-                    label = label.substr(0, maxLabel - 1) + L"\u2026";
-                }
-                line = prefix + label + fixedTail;
-            } else {
-                std::wstring more = L"\n+" + std::to_wstring(batts.size() - shown) + L" more";
-                if (tip.size() + more.size() <= kMaxTipLen) {
-                    tip += more;
-                }
-                break;
-            }
-        }
-        tip += line;
-        ++shown;
-    }
-
-    wcsncpy_s(g_nid.szTip, tip.c_str(), _TRUNCATE);
+    // Leave native Win32 szTip empty so our custom dark glass Hover HUD Card renders cleanly without OS tooltip overlap.
+    g_nid.szTip[0] = L'\0';
     if (!Shell_NotifyIconW(NIM_MODIFY, &g_nid)) {
         g_trayAdded = false;
         if (!EnsureTrayIconAdded(mDlg)) {
@@ -790,9 +736,7 @@ static void EnsureDefaultAuroraProfile() {
 }
 
 static void InitTrayIcon(HWND hwnd) {
-    if (!g_nid.szTip[0]) {
-        wcscpy_s(g_nid.szTip, L"AlienCockpit — AWCC Alternative");
-    }
+    g_nid.szTip[0] = L'\0';
     if (EnsureTrayIconAdded(hwnd)) {
         UpdateTrayIconAndTooltip(false);
     } else if (hwnd) {
@@ -839,61 +783,6 @@ static void ShowMainWindow(HWND hwnd) {
     }
 }
 
-static void ShowTrayMenu(HWND hwnd) {
-    if (g_telemetryBatteryWakeEvent) {
-        SetEvent(g_telemetryBatteryWakeEvent);
-    }
-    UpdateTrayIconAndTooltip(false);
-
-    POINT pt{};
-    GetCursorPos(&pt);
-    HMENU hMenu = CreatePopupMenu();
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_OPEN, L"\U0001F6F8 Open Alien Cockpit");
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-
-    auto batts = GetBatteriesForTray();
-    AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_HEADER, L"\U0001F50B Battery Status");
-    if (batts.empty()) {
-        AppendMenuW(hMenu, MF_STRING | MF_GRAYED, IDM_TRAY_BATT_BASE, L"  No battery devices detected");
-    } else {
-        for (size_t i = 0; i < batts.size() && i < 16; ++i) {
-            const auto& b = batts[i];
-            std::wstring label = Utf8ToWide(b.name.empty() ? (b.type == "system" ? "System Battery" : "Wireless Device") : b.name);
-            std::wstring pctStr = (b.percentage < 0) ? L"Sleep" : (std::to_wstring(b.percentage) + L"%");
-            std::wstring suffix;
-            if (b.charging) suffix = L" (\u26A1 Charging)";
-            else if (b.acOnline && b.type == "system") suffix = L" (Plugged In)";
-            std::wstring entry = L"  " + GetBatteryDeviceIconW(b) + L" " + label + L": " + pctStr + suffix;
-            AppendMenuW(hMenu, MF_STRING, IDM_TRAY_BATT_BASE + static_cast<UINT_PTR>(i), entry.c_str());
-        }
-    }
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-
-    if (conf) {
-        for (size_t i = 0; i < conf->profiles.size() && i < 20; ++i) {
-            if (conf->profiles[i]->id == 9999) continue;
-            UINT flags = MF_STRING;
-            if (conf->activeProfile && conf->activeProfile->id == conf->profiles[i]->id)
-                flags |= MF_CHECKED;
-            std::wstring pname = L"\U0001F3A8 Profile: " + Utf8ToWide(conf->profiles[i]->name);
-            AppendMenuW(hMenu, flags, IDM_TRAY_PROF_BASE + i, pname.c_str());
-        }
-        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(hMenu, MF_STRING | (conf->lightsOn ? MF_CHECKED : 0), IDM_TRAY_LIGHTS, L"\U0001F4A1 Lights Enabled");
-    }
-
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_CHECK_UPDATE, L"\U0001F504 Check for Updates");
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_KOFI, L"\u2615 Support Me on Ko-fi");
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(hMenu, MF_STRING, IDM_TRAY_EXIT, L"\u2715 Exit Alien Cockpit");
-
-    SetForegroundWindow(hwnd);
-    TrackPopupMenu(hMenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, nullptr);
-    PostMessageW(hwnd, WM_NULL, 0, 0);
-    DestroyMenu(hMenu);
-}
-
 static void PostJsonToUI(const std::string& json) {
     if (g_webview && !g_exiting.load(std::memory_order_acquire)) {
         std::wstring wjson = Utf8ToWide(json);
@@ -907,6 +796,100 @@ static void PostUiJsonFromAnyThread(const std::string& json) {
     if (!PostMessageW(mDlg, WM_APP_POST_UI_JSON, 0, reinterpret_cast<LPARAM>(payload))) {
         delete payload;
     }
+}
+
+static TrayMenu::TraySnapshot BuildTraySnapshot() {
+    TrayMenu::TraySnapshot snap;
+    PerformanceSnapshot perf = CockpitBridge::GetCachedPerformance();
+    snap.cpuUtilPct = perf.cpuUtilPct;
+    snap.gpuUtilPct = perf.gpuUtilPct;
+    snap.memPct     = perf.memPct;
+    snap.cpuTempC   = perf.cpuTempC;
+    snap.gpuTempC   = perf.gpuTempC;
+    snap.cpuFanRpm  = perf.cpuFanRpm;
+
+    if (conf) {
+        snap.lightsOn          = (conf->lightsOn != 0);
+        snap.lightsDimmed      = (conf->stateDimmed != 0);
+        snap.lightsEffectiveOn = (conf->lightsOn && conf->stateOn);
+        for (size_t i = 0; i < conf->profiles.size() && i < 20; ++i) {
+            if (!conf->profiles[i] || conf->profiles[i]->id == 9999) continue;
+            TrayMenu::ProfileChoice pc;
+            pc.index  = i;
+            pc.name   = Utf8ToWide(conf->profiles[i]->name);
+            pc.active = (conf->activeProfile && conf->activeProfile->id == conf->profiles[i]->id);
+            if (pc.active) snap.activeProfileName = pc.name;
+            snap.profiles.push_back(std::move(pc));
+        }
+    }
+
+    snap.activePerfProfile = CockpitBridge::GetActivePerfProfile();
+    snap.batteries         = GetBatteriesForTray();
+    snap.appVersion        = L"v" + Utf8ToWide(ALIENCOCKPIT_VERSION);
+    return snap;
+}
+
+static void HandleTrayAction(HWND hwnd, const std::string& action) {
+    if (action == "open") {
+        ShowMainWindow(hwnd);
+    } else if (action.rfind("nav:", 0) == 0) {
+        std::string tab = action.substr(4);
+        g_pendingNavigateTab = tab;
+        ShowMainWindow(hwnd);
+        if (g_webview) {
+            PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"" + tab + "\"}");
+            g_pendingNavigateTab.clear();
+        }
+    } else if (action == "toggleLights" && conf && fxhl) {
+        conf->lightsOn = conf->lightsOn ? 0 : 1;
+        fxhl->SetState(true);
+        if (conf->lightsOn) {
+            fxhl->ClearAndRefresh(true);
+        }
+        conf->Save();
+        UpdateTrayIconAndTooltip(false);
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    } else if (action.rfind("perf:", 0) == 0) {
+        std::string mode = action.substr(5);
+        std::string resp = CockpitBridge::HandleMessage("{\"cmd\":\"applyPerformanceProfile\",\"profile\":\"" + mode + "\"}");
+        PostJsonToUI(resp);
+    } else if (action.rfind("profile:", 0) == 0 && conf && eve) {
+        size_t idx = static_cast<size_t>(std::strtoull(action.substr(8).c_str(), nullptr, 10));
+        if (idx < conf->profiles.size()) {
+            eve->SwitchActiveProfile(conf->profiles[idx], true);
+            UpdateTrayIconAndTooltip(false);
+            PostJsonToUI(CockpitBridge::BuildFullStateJson());
+        }
+    } else if (action == "checkUpdate") {
+        g_pendingNavigateTab = "settings";
+        ShowMainWindow(hwnd);
+        if (g_webview) {
+            PostJsonToUI("{\"type\":\"navigate\",\"tab\":\"settings\"}");
+            g_pendingNavigateTab.clear();
+            g_pendingUpdateCheck = false;
+            AppUpdater::CheckForUpdatesAsync(PostUiJsonFromAnyThread, false);
+        } else {
+            g_pendingUpdateCheck = true;
+        }
+    } else if (action == "kofi") {
+        ShellExecuteW(nullptr, L"open", L"https://ko-fi.com/irvingngr", nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (action == "exit") {
+        g_exiting.store(true, std::memory_order_release);
+        DestroyWindow(hwnd);
+    }
+}
+
+static void ShowTrayMenu(HWND hwnd) {
+    if (g_telemetryBatteryWakeEvent) {
+        SetEvent(g_telemetryBatteryWakeEvent);
+    }
+    UpdateTrayIconAndTooltip(false);
+
+    POINT pt{};
+    GetCursorPos(&pt);
+    TrayMenu::ShowContextMenu(hwnd, pt, BuildTraySnapshot, [hwnd](const std::string& action) {
+        HandleTrayAction(hwnd, action);
+    });
 }
 
 static void LaunchCopilotTarget(HWND hwnd) {
@@ -1394,6 +1377,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_TRAYICON:
         if (lParam == WM_LBUTTONDBLCLK || lParam == WM_LBUTTONUP) {
+            TrayMenu::HideAll();
             ShowMainWindow(hwnd);
         } else if (lParam == WM_RBUTTONUP) {
             ShowTrayMenu(hwnd);
@@ -1402,8 +1386,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             ULONGLONG now = GetTickCount64();
             if (now - s_lastHoverSync >= 3000) {
                 s_lastHoverSync = now;
-                UpdateTrayIconAndTooltip(true);
+                if (g_telemetryBatteryWakeEvent) {
+                    SetEvent(g_telemetryBatteryWakeEvent);
+                }
             }
+            TrayMenu::NotifyTrayHover(hwnd, 1, BuildTraySnapshot);
         }
         return 0;
 
@@ -1456,6 +1443,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_DESTROY:
         g_exiting.store(true, std::memory_order_release);
+        TrayMenu::HideAll();
         KillTimer(hwnd, TIMER_TELEMETRY);
         KillTimer(hwnd, TIMER_EFFECTS);
         KillTimer(hwnd, TIMER_TRAY_RETRY);
@@ -1622,6 +1610,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     DwmExtendFrameIntoClientArea(hwnd, &margins);
     SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
 
+    TrayMenu::Init(hInstance);
     InitTrayIcon(hwnd);
     SetTimer(hwnd, TIMER_TELEMETRY, 1500, nullptr);
     SetTimer(hwnd, TIMER_EFFECTS, 33, nullptr);
@@ -1650,6 +1639,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     }
 
     g_exiting.store(true, std::memory_order_release);
+    TrayMenu::Shutdown();
     if (g_kbdHook) {
         UnhookWindowsHookEx(g_kbdHook);
         g_kbdHook = nullptr;

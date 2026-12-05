@@ -64,6 +64,8 @@ static ULONGLONG g_lastDropTick = 0;
 static std::mutex g_telemetryMutex;
 static std::vector<BatteryDeviceInfo> g_cachedBatteries;
 static bool g_hasBatteryCache = false;
+static PerformanceSnapshot g_cachedPerformance;
+static std::string g_cachedPerfProfile = "balanced";
 static std::string g_cachedTelemetryJson;
 
 struct CrossfadeState {
@@ -482,12 +484,24 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
 
     std::string serialized = root.dump();
     std::lock_guard<std::mutex> lock(g_telemetryMutex);
+    g_cachedPerformance = perf;
+    g_cachedPerfProfile = activePerfProfile;
     g_cachedTelemetryJson = std::move(serialized);
 }
 
 std::vector<BatteryDeviceInfo> CockpitBridge::GetCachedBatteries() {
     std::lock_guard<std::mutex> lock(g_telemetryMutex);
     return g_cachedBatteries;
+}
+
+PerformanceSnapshot CockpitBridge::GetCachedPerformance() {
+    std::lock_guard<std::mutex> lock(g_telemetryMutex);
+    return g_cachedPerformance;
+}
+
+std::string CockpitBridge::GetActivePerfProfile() {
+    std::lock_guard<std::mutex> lock(g_telemetryMutex);
+    return g_cachedPerfProfile;
 }
 
 std::string CockpitBridge::BuildTelemetryJson() {

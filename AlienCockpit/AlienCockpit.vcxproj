@@ -58,7 +58,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dwmapi.lib;gdiplus.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -80,7 +80,7 @@
       <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>dwmapi.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>dwmapi.lib;gdiplus.lib;shlwapi.lib;shell32.lib;comdlg32.lib;setupapi.lib;cfgmgr32.lib;wbemuuid.lib;winmm.lib;winhttp.lib;dxgi.lib;d3d11.lib;wtsapi32.lib;pdh.lib;psapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>$(ProjectDir)src\AlienCockpit.manifest;%(AdditionalManifestFiles)</AdditionalManifestFiles>
@@ -88,6 +88,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\TrayPopupMenu.cpp" />
     <ClCompile Include="backend\AppUpdater.cpp" />
     <ClCompile Include="backend\BatteryMonitor.cpp" />
     <ClCompile Include="backend\PerformanceMonitor.cpp" />
@@ -104,6 +105,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\resource.h" />
+    <ClInclude Include="src\TrayPopupMenu.h" />
     <ClInclude Include="backend\alienfx-gui.h" />
     <ClInclude Include="backend\SimpleJson.h" />
     <ClInclude Include="backend\AppUpdater.h" />
