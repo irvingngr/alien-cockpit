@@ -2336,7 +2336,7 @@ void CockpitBridge::StartKeyboardIdleFadeOut(DWORD durationMs) {
     double fromLvl = (g_kbdFade.mode == KbdFadeMode::FadingIn)
         ? std::clamp(g_kbdFade.currentLevel, 0.05, 1.0)
         : 1.0;
-    DWORD minDur = (std::min)<DWORD>(250UL, durationMs);
+    DWORD minDur = (std::min)(static_cast<DWORD>(250), durationMs);
     DWORD dur = std::clamp<DWORD>(
         static_cast<DWORD>(std::lround(static_cast<double>(durationMs) * fromLvl)),
         minDur, durationMs);
@@ -2386,7 +2386,7 @@ void CockpitBridge::StartKeyboardIdleFadeIn(DWORD durationMs) {
         double cur = std::clamp(g_kbdFade.currentLevel, 0.0, 0.99);
         g_kbdFade.startLevel = cur;
         g_kbdFade.currentLevel = cur;
-        DWORD minDur = (std::min)<DWORD>(100UL, durationMs);
+        DWORD minDur = (std::min)(static_cast<DWORD>(100), durationMs);
         g_kbdFade.durationMs = std::clamp<DWORD>(
             static_cast<DWORD>(std::lround(static_cast<double>(durationMs) * (1.0 - cur))),
             minDur, durationMs);
