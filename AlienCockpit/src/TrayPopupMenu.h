@@ -27,11 +27,16 @@ struct TraySnapshot {
     bool lightsDimmed = false;
     bool lightsEffectiveOn = true;
 
+    bool autoScreenOff = false;
+    int  autoScreenOffSec = 300;
+    bool autoKbdOff = false;
+    int  autoKbdOffSec = 60;
+
     std::string activePerfProfile = "balanced"; // quiet, balanced, performance, overdrive, custom
     std::wstring activeProfileName;
     std::vector<ProfileChoice> profiles;
     std::vector<BatteryDeviceInfo> batteries;
-    std::wstring appVersion = L"v1.0.23";
+    std::wstring appVersion = L"v1.0.27";
 };
 
 using SnapshotProvider = std::function<TraySnapshot()>;

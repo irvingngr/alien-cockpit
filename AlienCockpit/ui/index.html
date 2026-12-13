@@ -114,7 +114,7 @@
         <div class="nav-footer">
           <div class="status-badge" id="backend-status">
             <span class="status-dot"></span>
-            <span id="backend-status-text">v1.0.26</span>
+            <span id="backend-status-text">v1.0.27</span>
           </div>
           <button type="button" class="nav-update-btn" id="btn-nav-update" title="Check or install updates directly from GitHub">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -958,6 +958,79 @@
               </div>
             </div>
           </div>
+
+          <div class="card settings-card idle-power-card">
+            <div class="idle-card-header">
+              <div>
+                <h3>Inactivity &amp; Energy Saving</h3>
+                <p class="subtitle">Automatically turn off display or keyboard lighting after inactivity. Move mouse or press any key to wake instantly. Also available in the system tray.</p>
+              </div>
+            </div>
+            <div class="idle-power-grid">
+              <div class="idle-feature-box">
+                <div class="idle-feature-head">
+                  <label class="toggle-row idle-toggle-row">
+                    <div>
+                      <strong>Auto Screen Off <span class="idle-tag-pill">No Windows Lock</span></strong>
+                      <span>Keep PC awake to prevent Windows auto-lock / logout</span>
+                    </div>
+                    <input type="checkbox" id="set-auto-screen-off" />
+                  </label>
+                  <span class="idle-status-pill" id="idle-screen-badge">OFF</span>
+                </div>
+                <div class="idle-time-row">
+                  <label class="idle-input-label" for="set-auto-screen-val">Delay after idle</label>
+                  <div class="idle-input-group">
+                    <input type="number" id="set-auto-screen-val" class="idle-num-input" min="1" max="14400" step="1" value="5" aria-label="Auto screen off timeout value" />
+                    <select id="set-auto-screen-unit" class="idle-unit-select" aria-label="Auto screen off timeout unit">
+                      <option value="s">Seconds</option>
+                      <option value="m" selected>Minutes</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="idle-preset-row">
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="30">30s</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="60">1m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="120">2m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="300">5m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="600">10m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="900">15m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-screen-sec="1800">30m</button>
+                </div>
+              </div>
+
+              <div class="idle-feature-box">
+                <div class="idle-feature-head">
+                  <label class="toggle-row idle-toggle-row">
+                    <div>
+                      <strong>Auto Keyboard Off</strong>
+                      <span>Turn off keyboard RGB only (chassis &amp; mouse stay lit)</span>
+                    </div>
+                    <input type="checkbox" id="set-auto-kbd-off" />
+                  </label>
+                  <span class="idle-status-pill" id="idle-kbd-badge">OFF</span>
+                </div>
+                <div class="idle-time-row">
+                  <label class="idle-input-label" for="set-auto-kbd-val">Delay after idle</label>
+                  <div class="idle-input-group">
+                    <input type="number" id="set-auto-kbd-val" class="idle-num-input" min="1" max="14400" step="1" value="1" aria-label="Auto keyboard off timeout value" />
+                    <select id="set-auto-kbd-unit" class="idle-unit-select" aria-label="Auto keyboard off timeout unit">
+                      <option value="s">Seconds</option>
+                      <option value="m" selected>Minutes</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="idle-preset-row">
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="15">15s</button>
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="30">30s</button>
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="60">1m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="120">2m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="300">5m</button>
+                  <button type="button" class="idle-preset-btn" data-idle-kbd-sec="600">10m</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- TAB 6: ABOUT & CREDITS -->
@@ -974,7 +1047,7 @@
               <img src="assets/cockpit.png" alt="AlienCockpit Logo" class="about-logo" />
               <div class="about-info">
                 <div class="about-title-row">
-                  <h3>AlienCockpit v1.0.26 — AWCC Alternative</h3>
+                  <h3>AlienCockpit v1.0.27 — AWCC Alternative</h3>
                   <span class="about-model-badge">Optimized for Alienware 18 &amp; 16 Area-51 (AA18250)</span>
                 </div>
                 <p>Built on the stability of the open-source AlienFX-SDK &amp; AlienFan-SDK engine, redesigned from the ground up with ultra-low resource usage and an intuitive cockpit interface for Windows 11.</p>

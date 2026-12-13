@@ -17,5 +17,6 @@ public:
     static void StepAnimatedEffects();
     static void TriggerStartupIntro(int styleOverride = -1);
     static void NotifyKeyPress(unsigned long vkCode);
+    static void NotifyKeyboardWake();
     static bool IsWavesModeActive();
 };

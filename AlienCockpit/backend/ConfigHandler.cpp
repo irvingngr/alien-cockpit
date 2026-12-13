@@ -208,6 +208,14 @@ void ConfigHandler::Load() {
 	GetReg("TouchpadTimeout", &touchpadTimeout, 10);
 	GetReg("LowBatteryAlert", &lowBatteryAlert, 1);
 	GetReg("CopilotRemap", &copilotRemap, 0);
+	GetReg("AutoScreenOff", &autoScreenOff, 0);
+	GetReg("AutoScreenOffSec", &autoScreenOffSec, 300);
+	if (autoScreenOffSec < 10) autoScreenOffSec = 10;
+	if (autoScreenOffSec > 14400) autoScreenOffSec = 14400;
+	GetReg("AutoKbdOff", &autoKbdOff, 0);
+	GetReg("AutoKbdOffSec", &autoKbdOffSec, 60);
+	if (autoKbdOffSec < 5) autoKbdOffSec = 5;
+	if (autoKbdOffSec > 14400) autoKbdOffSec = 14400;
 
 	{
 		char introBuf[64]{};
@@ -462,6 +470,10 @@ void ConfigHandler::Save() {
 	SetReg("TouchpadTimeout", touchpadTimeout);
 	SetReg("LowBatteryAlert", lowBatteryAlert);
 	SetReg("CopilotRemap", copilotRemap);
+	SetReg("AutoScreenOff", autoScreenOff);
+	SetReg("AutoScreenOffSec", autoScreenOffSec);
+	SetReg("AutoKbdOff", autoKbdOff);
+	SetReg("AutoKbdOffSec", autoKbdOffSec);
 	RegSetValueExA(hKeyMain, "IntroText", 0, REG_SZ, (const BYTE*)introText.c_str(), (DWORD)(introText.size() + 1));
 	RegSetValueExA(hKeyMain, "FavoriteColors", 0, REG_SZ, (const BYTE*)favoriteColors.c_str(), (DWORD)(favoriteColors.size() + 1));
 	RegSetValueExA(hKeyMain, "CopilotAppPath", 0, REG_SZ, (const BYTE*)copilotAppPath.c_str(), (DWORD)(copilotAppPath.size() + 1));

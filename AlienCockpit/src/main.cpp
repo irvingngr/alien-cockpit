@@ -5,6 +5,7 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <commdlg.h>
+#include <wtsapi32.h>
 #include <wrl.h>
 #include <WebView2.h>
 #include <string>
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -33,6 +35,7 @@
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "comdlg32.lib")
+#pragma comment(lib, "wtsapi32.lib")
 
 using namespace Microsoft::WRL;
 
@@ -68,6 +71,7 @@ static const UINT_PTR TIMER_TELEMETRY = 1;
 static const UINT_PTR TIMER_EFFECTS = 2;
 static const UINT_PTR TIMER_TRAY_RETRY = 3;
 static const UINT_PTR TIMER_DEVCHANGE_RESCAN = 4;
+static const UINT_PTR TIMER_IDLE_CHECK = 5;
 static bool g_inPowerTransition = false;
 static const UINT WM_APP_WINDOW_DRAG = WM_APP + 10;
 static const UINT WM_APP_SYNC_TRAY = WM_APP + 11;
@@ -75,7 +79,11 @@ static const UINT WM_APP_POST_UI_JSON = WM_APP + 12;
 static const UINT WM_APP_EXIT_FOR_UPDATE = WM_APP + 13;
 static const UINT WM_APP_LAUNCH_COPILOT_APP = WM_APP + 14;
 static const UINT WM_APP_BROWSE_COPILOT_EXE = WM_APP + 15;
+static const UINT WM_APP_IDLE_WAKE = WM_APP + 16;
+static const UINT WM_APP_TURN_SCREEN_OFF = WM_APP + 17;
 static const ULONG_PTR kCopilotMaskTag = 0x43504D4B;
+static const ULONG_PTR kCockpitWakeTag = 0x434B574B;
+static const GUID kGuidSessionDisplayStatus = { 0x2b84c20e, 0xad23, 0x4ddf, { 0x93, 0xdb, 0x05, 0xff, 0xbd, 0x7e, 0xfc, 0xa5 } };
 static UINT g_wmTaskbarCreated = 0;
 static UINT g_wmShowMainWindow = 0;
 static std::atomic<bool> g_exiting{ false };
@@ -88,6 +96,25 @@ static HANDLE g_telemetryThread = nullptr;
 static HHOOK g_kbdHook = nullptr;
 static std::string g_pendingNavigateTab;
 static bool g_pendingUpdateCheck = false;
+
+static HANDLE g_powerReqHandle = nullptr;
+static bool g_powerReqSystemHeld = false;
+static bool g_powerReqExecHeld = false;
+static bool g_powerReqDisplayHeld = false;
+static HPOWERNOTIFY g_displayPowerNotify = nullptr;
+static bool g_wtsRegistered = false;
+static bool g_sessionLocked = false;
+static DWORD g_osDisplayState = 1;
+static std::atomic<bool> g_screenAutoOffActive{ false };
+static std::atomic<bool> g_kbdAutoOffActive{ false };
+static std::atomic<bool> g_idleWakePosted{ false };
+static ULONGLONG g_screenIdleArmMs = 0;
+static ULONGLONG g_kbdIdleArmMs = 0;
+static ULONGLONG g_screenOffTriggeredMs = 0;
+static DWORD g_lastInputTickAtSleep = 0;
+static POINT g_cursorAtSleep{};
+static bool g_hasCursorAtSleep = false;
+static UINT g_idleTimerPeriodMs = 0;
 
 static std::wstring GetExeDirectory() {
     wchar_t path[MAX_PATH]{};
@@ -188,12 +215,220 @@ static DWORD WINAPI TelemetryWorkerProc(LPVOID) {
     return 0;
 }
 
+static bool EnsurePowerRequestHandle() {
+    if (g_powerReqHandle && g_powerReqHandle != INVALID_HANDLE_VALUE) {
+        return true;
+    }
+    static wchar_t s_reason[] = L"AlienCockpit auto display off without lock";
+    REASON_CONTEXT rc{};
+    rc.Version = POWER_REQUEST_CONTEXT_VERSION;
+    rc.Flags = POWER_REQUEST_CONTEXT_SIMPLE_STRING;
+    rc.Reason.SimpleReasonString = s_reason;
+    HANDLE h = PowerCreateRequest(&rc);
+    if (h == INVALID_HANDLE_VALUE || h == nullptr) {
+        g_powerReqHandle = nullptr;
+        return false;
+    }
+    g_powerReqHandle = h;
+    return true;
+}
+
+static void SetPowerRequestFlag(POWER_REQUEST_TYPE type, bool& held, bool want) {
+    if (!g_powerReqHandle || held == want) return;
+    if (want) {
+        if (PowerSetRequest(g_powerReqHandle, type)) {
+            held = true;
+        }
+    } else {
+        if (PowerClearRequest(g_powerReqHandle, type)) {
+            held = false;
+        }
+    }
+}
+
+static void SyncScreenPowerRequests() {
+    bool enabled = (conf && conf->autoScreenOff != 0);
+    bool wantSystem = enabled;
+    bool wantDisplay = enabled && !g_screenAutoOffActive.load(std::memory_order_acquire) && !g_sessionLocked;
+
+    if (wantSystem || wantDisplay) {
+        EnsurePowerRequestHandle();
+    }
+    SetPowerRequestFlag(PowerRequestSystemRequired, g_powerReqSystemHeld, wantSystem);
+    SetPowerRequestFlag(PowerRequestExecutionRequired, g_powerReqExecHeld, wantSystem);
+    SetPowerRequestFlag(PowerRequestDisplayRequired, g_powerReqDisplayHeld, wantDisplay);
+
+    EXECUTION_STATE es = ES_CONTINUOUS;
+    if (wantSystem) es |= ES_SYSTEM_REQUIRED;
+    if (wantDisplay) es |= ES_DISPLAY_REQUIRED;
+    SetThreadExecutionState(es);
+}
+
+static void ReleaseAllPowerRequests() {
+    SetPowerRequestFlag(PowerRequestDisplayRequired, g_powerReqDisplayHeld, false);
+    SetPowerRequestFlag(PowerRequestExecutionRequired, g_powerReqExecHeld, false);
+    SetPowerRequestFlag(PowerRequestSystemRequired, g_powerReqSystemHeld, false);
+    SetThreadExecutionState(ES_CONTINUOUS);
+    if (g_powerReqHandle && g_powerReqHandle != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_powerReqHandle);
+    }
+    g_powerReqHandle = nullptr;
+}
+
+static void SyncIdleTimer(HWND hwnd) {
+    if (!hwnd || g_exiting.load(std::memory_order_acquire)) return;
+    bool screenEnabled = (conf && conf->autoScreenOff != 0);
+    bool kbdEnabled = (conf && conf->autoKbdOff != 0);
+    bool anyActiveOff = g_screenAutoOffActive.load(std::memory_order_acquire) ||
+                        g_kbdAutoOffActive.load(std::memory_order_acquire) ||
+                        (fxhl && fxhl->IsKeyboardIdleOff());
+    UINT desiredMs = anyActiveOff ? 80 : ((screenEnabled || kbdEnabled) ? 250 : 0);
+    if (desiredMs == g_idleTimerPeriodMs) return;
+    if (desiredMs == 0) {
+        KillTimer(hwnd, TIMER_IDLE_CHECK);
+    } else {
+        SetTimer(hwnd, TIMER_IDLE_CHECK, desiredMs, nullptr);
+    }
+    g_idleTimerPeriodMs = desiredMs;
+}
+
+static void WakeKeyboardFromIdle() {
+    g_kbdAutoOffActive.store(false, std::memory_order_release);
+    g_kbdIdleArmMs = GetTickCount64();
+    if (fxhl && fxhl->IsKeyboardIdleOff()) {
+        fxhl->SetKeyboardIdleOff(false);
+        CockpitBridge::NotifyKeyboardWake();
+    }
+}
+
+static void WakeScreenFromIdle(HWND hwnd, bool fromKeyboard) {
+    g_screenAutoOffActive.store(false, std::memory_order_release);
+    g_screenIdleArmMs = GetTickCount64();
+    SyncScreenPowerRequests();
+    if (hwnd) {
+        DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
+    }
+    if (fromKeyboard || g_osDisplayState == 0) {
+        INPUT inp{};
+        inp.type = INPUT_MOUSE;
+        inp.mi.dwFlags = MOUSEEVENTF_MOVE;
+        inp.mi.dwExtraInfo = kCockpitWakeTag;
+        SendInput(1, &inp, sizeof(INPUT));
+    }
+}
+
+static void HandleIdleWake(HWND hwnd, bool fromKeyboard) {
+    bool wasScreenOff = g_screenAutoOffActive.load(std::memory_order_acquire);
+    bool wasKbdOff = g_kbdAutoOffActive.load(std::memory_order_acquire) ||
+                     (fxhl && fxhl->IsKeyboardIdleOff());
+    if (wasScreenOff) {
+        WakeScreenFromIdle(hwnd, fromKeyboard);
+    }
+    if (wasKbdOff) {
+        WakeKeyboardFromIdle();
+    }
+    SyncIdleTimer(hwnd);
+}
+
+static void OnIdleSettingsChanged(HWND hwnd, bool rearmScreen, bool rearmKbd) {
+    ULONGLONG now = GetTickCount64();
+    if (rearmScreen || !(conf && conf->autoScreenOff)) {
+        g_screenIdleArmMs = now;
+        if (!(conf && conf->autoScreenOff) && g_screenAutoOffActive.load(std::memory_order_acquire)) {
+            WakeScreenFromIdle(hwnd, false);
+        }
+    }
+    if (rearmKbd || !(conf && conf->autoKbdOff)) {
+        g_kbdIdleArmMs = now;
+        if (!(conf && conf->autoKbdOff) &&
+            (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleOff()))) {
+            WakeKeyboardFromIdle();
+        }
+    }
+    SyncScreenPowerRequests();
+    SyncIdleTimer(hwnd);
+}
+
+static void CheckIdleAutoOff(HWND hwnd) {
+    if (!conf || g_exiting.load(std::memory_order_acquire)) return;
+
+    LASTINPUTINFO lii{};
+    lii.cbSize = sizeof(lii);
+    if (!GetLastInputInfo(&lii)) return;
+
+    DWORD nowTick32 = GetTickCount();
+    DWORD osIdleMs = nowTick32 - lii.dwTime;
+    ULONGLONG nowMs = GetTickCount64();
+    POINT curPt{};
+    bool hasPt = (GetCursorPos(&curPt) != FALSE);
+
+    bool screenOff = g_screenAutoOffActive.load(std::memory_order_acquire);
+    bool kbdOff = g_kbdAutoOffActive.load(std::memory_order_acquire) ||
+                  (fxhl && fxhl->IsKeyboardIdleOff());
+    if (screenOff || kbdOff) {
+        bool inputChanged = (lii.dwTime != g_lastInputTickAtSleep);
+        bool cursorMoved = (hasPt && g_hasCursorAtSleep &&
+            (std::abs(curPt.x - g_cursorAtSleep.x) >= 2 || std::abs(curPt.y - g_cursorAtSleep.y) >= 2));
+        if (inputChanged || cursorMoved) {
+            HandleIdleWake(hwnd, false);
+            return;
+        }
+    }
+
+    if (conf->autoKbdOff && !g_kbdAutoOffActive.load(std::memory_order_acquire) &&
+        conf->lightsOn && conf->stateOn && fxhl) {
+        ULONGLONG armElapsed = (nowMs >= g_kbdIdleArmMs) ? (nowMs - g_kbdIdleArmMs) : 0;
+        ULONGLONG effIdleMs = (std::min)(static_cast<ULONGLONG>(osIdleMs), armElapsed);
+        ULONGLONG threshMs = static_cast<ULONGLONG>(conf->autoKbdOffSec) * 1000ULL;
+        if (effIdleMs >= threshMs) {
+            g_kbdAutoOffActive.store(true, std::memory_order_release);
+            g_lastInputTickAtSleep = lii.dwTime;
+            if (hasPt) {
+                g_cursorAtSleep = curPt;
+                g_hasCursorAtSleep = true;
+            }
+            fxhl->SetKeyboardIdleOff(true);
+            SyncIdleTimer(hwnd);
+        }
+    }
+
+    if (conf->autoScreenOff && !g_screenAutoOffActive.load(std::memory_order_acquire) && !g_sessionLocked) {
+        ULONGLONG armElapsed = (nowMs >= g_screenIdleArmMs) ? (nowMs - g_screenIdleArmMs) : 0;
+        ULONGLONG effIdleMs = (std::min)(static_cast<ULONGLONG>(osIdleMs), armElapsed);
+        ULONGLONG threshMs = static_cast<ULONGLONG>(conf->autoScreenOffSec) * 1000ULL;
+        if (effIdleMs >= threshMs) {
+            g_screenAutoOffActive.store(true, std::memory_order_release);
+            g_screenOffTriggeredMs = nowMs;
+            g_lastInputTickAtSleep = lii.dwTime;
+            if (hasPt) {
+                g_cursorAtSleep = curPt;
+                g_hasCursorAtSleep = true;
+            }
+            SyncScreenPowerRequests();
+            PostMessageW(hwnd, WM_APP_TURN_SCREEN_OFF, 0, 0);
+            SyncIdleTimer(hwnd);
+        }
+    }
+}
+
 static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode == HC_ACTION) {
         const KBDLLHOOKSTRUCT* kbd = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
-        if (kbd && kbd->dwExtraInfo != kCopilotMaskTag) {
+        if (kbd && kbd->dwExtraInfo != kCopilotMaskTag && kbd->dwExtraInfo != kCockpitWakeTag) {
             const bool isKeyDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
             const bool isKeyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+
+            if ((isKeyDown || isKeyUp) &&
+                (g_screenAutoOffActive.load(std::memory_order_acquire) ||
+                 g_kbdAutoOffActive.load(std::memory_order_acquire) ||
+                 (fxhl && fxhl->IsKeyboardIdleOff()))) {
+                if (mDlg && !g_exiting.load(std::memory_order_acquire) &&
+                    !g_idleWakePosted.exchange(true, std::memory_order_acq_rel)) {
+                    if (!PostMessageW(mDlg, WM_APP_IDLE_WAKE, 1, 0)) {
+                        g_idleWakePosted.store(false, std::memory_order_release);
+                    }
+                }
+            }
 
             if (isKeyDown && CockpitBridge::IsWavesModeActive()) {
                 CockpitBridge::NotifyKeyPress(kbd->vkCode);
@@ -815,6 +1050,10 @@ static TrayMenu::TraySnapshot BuildTraySnapshot() {
         snap.lightsOn          = (conf->lightsOn != 0);
         snap.lightsDimmed      = (conf->stateDimmed != 0);
         snap.lightsEffectiveOn = (conf->lightsOn && conf->stateOn);
+        snap.autoScreenOff     = (conf->autoScreenOff != 0);
+        snap.autoScreenOffSec  = static_cast<int>(conf->autoScreenOffSec);
+        snap.autoKbdOff        = (conf->autoKbdOff != 0);
+        snap.autoKbdOffSec     = static_cast<int>(conf->autoKbdOffSec);
         for (size_t i = 0; i < conf->profiles.size() && i < 20; ++i) {
             if (!conf->profiles[i] || conf->profiles[i]->id == 9999) continue;
             TrayMenu::ProfileChoice pc;
@@ -845,12 +1084,48 @@ static void HandleTrayAction(HWND hwnd, const std::string& action) {
         }
     } else if (action == "toggleLights" && conf && fxhl) {
         conf->lightsOn = conf->lightsOn ? 0 : 1;
+        if (!conf->lightsOn) {
+            g_kbdAutoOffActive.store(false, std::memory_order_release);
+            fxhl->kbdIdleOff.store(false, std::memory_order_release);
+        } else {
+            g_kbdAutoOffActive.store(false, std::memory_order_release);
+            g_kbdIdleArmMs = GetTickCount64();
+            if (fxhl->IsKeyboardIdleOff()) {
+                fxhl->kbdIdleOff.store(false, std::memory_order_release);
+                CockpitBridge::NotifyKeyboardWake();
+            }
+        }
         fxhl->SetState(true);
         if (conf->lightsOn) {
             fxhl->ClearAndRefresh(true);
         }
         conf->Save();
+        SyncIdleTimer(hwnd);
         UpdateTrayIconAndTooltip(false);
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    } else if (action == "toggleAutoScreenOff" && conf) {
+        conf->autoScreenOff = conf->autoScreenOff ? 0 : 1;
+        conf->Save();
+        OnIdleSettingsChanged(hwnd, true, false);
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    } else if (action.rfind("screenOffSec:", 0) == 0 && conf) {
+        int sec = std::clamp(static_cast<int>(std::strtol(action.substr(13).c_str(), nullptr, 10)), 10, 14400);
+        conf->autoScreenOff = 1;
+        conf->autoScreenOffSec = static_cast<DWORD>(sec);
+        conf->Save();
+        OnIdleSettingsChanged(hwnd, true, false);
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    } else if (action == "toggleAutoKbdOff" && conf) {
+        conf->autoKbdOff = conf->autoKbdOff ? 0 : 1;
+        conf->Save();
+        OnIdleSettingsChanged(hwnd, false, true);
+        PostJsonToUI(CockpitBridge::BuildFullStateJson());
+    } else if (action.rfind("kbdOffSec:", 0) == 0 && conf) {
+        int sec = std::clamp(static_cast<int>(std::strtol(action.substr(10).c_str(), nullptr, 10)), 5, 14400);
+        conf->autoKbdOff = 1;
+        conf->autoKbdOffSec = static_cast<DWORD>(sec);
+        conf->Save();
+        OnIdleSettingsChanged(hwnd, false, true);
         PostJsonToUI(CockpitBridge::BuildFullStateJson());
     } else if (action.rfind("perf:", 0) == 0) {
         std::string mode = action.substr(5);
@@ -1132,6 +1407,19 @@ static void InitWebView(HWND hwnd) {
                                                 return S_OK;
                                             }
                                             std::string resp = CockpitBridge::HandleMessage(jsonStr);
+                                            if (jsonStr.find("\"setSettings\"") != std::string::npos) {
+                                                OnIdleSettingsChanged(hwnd,
+                                                    jsonStr.find("\"autoScreenOff") != std::string::npos,
+                                                    jsonStr.find("\"autoKbdOff") != std::string::npos);
+                                            }
+                                            if (jsonStr.find("\"toggleLights\"") != std::string::npos ||
+                                                (g_kbdAutoOffActive.load(std::memory_order_acquire) && fxhl && !fxhl->IsKeyboardIdleOff())) {
+                                                g_kbdAutoOffActive.store(false, std::memory_order_release);
+                                                if (conf && conf->lightsOn) {
+                                                    g_kbdIdleArmMs = GetTickCount64();
+                                                }
+                                                SyncIdleTimer(hwnd);
+                                            }
                                             if (jsonStr.find("\"toggleLights\"") != std::string::npos ||
                                                 jsonStr.find("\"toggleWaves\"") != std::string::npos ||
                                                 jsonStr.find("\"toggleSummer\"") != std::string::npos ||
@@ -1318,6 +1606,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         BrowseCopilotExecutable(hwnd);
         return 0;
 
+    case WM_APP_IDLE_WAKE:
+        g_idleWakePosted.store(false, std::memory_order_release);
+        HandleIdleWake(hwnd, wParam != 0);
+        return 0;
+
+    case WM_APP_TURN_SCREEN_OFF:
+        if (!g_exiting.load(std::memory_order_acquire) &&
+            g_screenAutoOffActive.load(std::memory_order_acquire) &&
+            !g_sessionLocked) {
+            DefWindowProcW(hwnd, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        }
+        return 0;
+
     case WM_CLOSE:
         // Minimize to tray instead of quitting
         HideMainWindow(hwnd);
@@ -1344,6 +1645,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
         } else if (wParam == TIMER_EFFECTS) {
             CockpitBridge::StepAnimatedEffects();
+        } else if (wParam == TIMER_IDLE_CHECK) {
+            CheckIdleAutoOff(hwnd);
         } else if (wParam == TIMER_TRAY_RETRY) {
             if (g_trayAdded) {
                 KillTimer(hwnd, TIMER_TRAY_RETRY);
@@ -1378,11 +1681,34 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         break;
 
     case WM_POWERBROADCAST:
+        if (wParam == PBT_POWERSETTINGCHANGE && lParam != 0) {
+            const auto* pbs = reinterpret_cast<const POWERBROADCAST_SETTING*>(lParam);
+            if (pbs->DataLength >= sizeof(DWORD) &&
+                std::memcmp(&pbs->PowerSetting, &kGuidSessionDisplayStatus, sizeof(GUID)) == 0) {
+                DWORD dispState = 1;
+                std::memcpy(&dispState, pbs->Data, sizeof(DWORD));
+                g_osDisplayState = dispState;
+                if (dispState == 1 && g_screenAutoOffActive.load(std::memory_order_acquire) &&
+                    (GetTickCount64() - g_screenOffTriggeredMs) > 600) {
+                    g_screenAutoOffActive.store(false, std::memory_order_release);
+                    g_screenIdleArmMs = GetTickCount64();
+                    SyncScreenPowerRequests();
+                    SyncIdleTimer(hwnd);
+                }
+            }
+            return TRUE;
+        }
         if (!g_exiting.load(std::memory_order_acquire) && !g_inPowerTransition &&
             (wParam == PBT_APMPOWERSTATUSCHANGE || wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND)) {
             g_inPowerTransition = true;
             if (eve) eve->ChangePowerState();
             if (fxhl) fxhl->SetState(true);
+            if (wParam == PBT_APMRESUMEAUTOMATIC || wParam == PBT_APMRESUMESUSPEND) {
+                g_screenAutoOffActive.store(false, std::memory_order_release);
+                OnIdleSettingsChanged(hwnd, true, true);
+            } else {
+                SyncScreenPowerRequests();
+            }
             UpdateTrayIconAndTooltip(true);
             if (g_webview) {
                 PostJsonToUI(CockpitBridge::BuildFullStateJson());
@@ -1390,6 +1716,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_inPowerTransition = false;
         }
         return TRUE;
+
+    case WM_WTSSESSION_CHANGE:
+        if (wParam == WTS_SESSION_LOCK || wParam == WTS_CONSOLE_DISCONNECT) {
+            g_sessionLocked = true;
+            SyncScreenPowerRequests();
+        } else if (wParam == WTS_SESSION_UNLOCK || wParam == WTS_CONSOLE_CONNECT) {
+            g_sessionLocked = false;
+            g_screenAutoOffActive.store(false, std::memory_order_release);
+            g_screenIdleArmMs = GetTickCount64();
+            g_kbdIdleArmMs = GetTickCount64();
+            if (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleOff())) {
+                WakeKeyboardFromIdle();
+            }
+            SyncScreenPowerRequests();
+            SyncIdleTimer(hwnd);
+        }
+        return 0;
 
     case WM_TRAYICON:
         if (lParam == WM_LBUTTONDBLCLK || lParam == WM_LBUTTONUP) {
@@ -1423,11 +1766,23 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
         } else if (id == IDM_TRAY_LIGHTS && conf && fxhl) {
             conf->lightsOn = conf->lightsOn ? 0 : 1;
+            if (!conf->lightsOn) {
+                g_kbdAutoOffActive.store(false, std::memory_order_release);
+                fxhl->kbdIdleOff.store(false, std::memory_order_release);
+            } else {
+                g_kbdAutoOffActive.store(false, std::memory_order_release);
+                g_kbdIdleArmMs = GetTickCount64();
+                if (fxhl->IsKeyboardIdleOff()) {
+                    fxhl->kbdIdleOff.store(false, std::memory_order_release);
+                    CockpitBridge::NotifyKeyboardWake();
+                }
+            }
             fxhl->SetState(true);
             if (conf->lightsOn) {
                 fxhl->ClearAndRefresh(true);
             }
             conf->Save();
+            SyncIdleTimer(hwnd);
             UpdateTrayIconAndTooltip(false);
             PostJsonToUI(CockpitBridge::BuildFullStateJson());
         } else if (id == IDM_TRAY_CHECK_UPDATE) {
@@ -1462,8 +1817,22 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         TrayMenu::HideAll();
         KillTimer(hwnd, TIMER_TELEMETRY);
         KillTimer(hwnd, TIMER_EFFECTS);
+        KillTimer(hwnd, TIMER_IDLE_CHECK);
+        g_idleTimerPeriodMs = 0;
         KillTimer(hwnd, TIMER_TRAY_RETRY);
         KillTimer(hwnd, TIMER_DEVCHANGE_RESCAN);
+        ReleaseAllPowerRequests();
+        if (g_displayPowerNotify) {
+            UnregisterPowerSettingNotification(g_displayPowerNotify);
+            g_displayPowerNotify = nullptr;
+        }
+        if (g_wtsRegistered) {
+            WTSUnRegisterSessionNotification(hwnd);
+            g_wtsRegistered = false;
+        }
+        if (fxhl && fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+        }
         if (g_kbdHook) {
             UnhookWindowsHookEx(g_kbdHook);
             g_kbdHook = nullptr;
@@ -1662,6 +2031,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR lpCmdLine, int nCmdSho
     InitTrayIcon(hwnd);
     SetTimer(hwnd, TIMER_TELEMETRY, 1500, nullptr);
     SetTimer(hwnd, TIMER_EFFECTS, 33, nullptr);
+    g_displayPowerNotify = RegisterPowerSettingNotification(hwnd, &kGuidSessionDisplayStatus, DEVICE_NOTIFY_WINDOW_HANDLE);
+    g_wtsRegistered = (WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION) != FALSE);
+    g_screenIdleArmMs = g_kbdIdleArmMs = GetTickCount64();
+    SyncScreenPowerRequests();
+    SyncIdleTimer(hwnd);
     fxhl->deferV5Refresh = false;
     if (conf->startupIntro && conf->lightsOn && conf->stateOn) {
         CockpitBridge::TriggerStartupIntro();

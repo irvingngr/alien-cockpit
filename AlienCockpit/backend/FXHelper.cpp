@@ -7,6 +7,9 @@
 #include "WSAudioIn.h"
 #include "MonHelper.h"
 #include "SysMonHelper.h"
+#include <algorithm>
+#include <cctype>
+#include <set>
 
 //extern AlienFX_SDK::Afx_action Code2Act(AlienFX_SDK::Afx_colorcode c);
 extern void Code2Act(AlienFX_SDK::Afx_colorcode c, AlienFX_SDK::Afx_action* fill);
@@ -322,6 +325,17 @@ void FXHelper::SetLight(DWORD lgh, vector<AlienFX_SDK::Afx_action>* actions)
 	auto dev = conf->afx_dev.GetDeviceById(LOWORD(lgh));
 	if (dev && dev->present && actions->size()) {
 		bool isPowerLight = (conf->afx_dev.GetFlags(dev, HIWORD(lgh)) & ALIENFX_FLAG_POWER) != 0;
+		if (!isPowerLight && kbdIdleOff.load(std::memory_order_acquire)) {
+			if (IsKeyboardDevice(*dev)) {
+				return;
+			}
+			if (!HasDedicatedKeyboardDevice()) {
+				auto* lmap = conf->afx_dev.GetMappingByDev(dev, HIWORD(lgh));
+				if (lmap && IsKeyboardLightName(lmap->name)) {
+					return;
+				}
+			}
+		}
 		bool suppressV5 = deferV5Refresh || (tl_inProfileRefresh && softwareOverrideActive.load(std::memory_order_acquire));
 		if (suppressV5 && !isPowerLight && dev->dev &&
 			(dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI ||
@@ -936,13 +950,16 @@ DWORD WINAPI CLightsProc(LPVOID param) {
 			} break;
 			case 2: { // set brightness
 				bool pbstate = current.light || src->finalPBState;// , needRefresh = false;
-				byte fbright = (byte)(current.light ?
-					conf->stateDimmed && conf->dimPowerButton ? conf->dimmingPower : conf->fullPower
-					: src->finalBrightness);
+				bool kbdForcedOff = src->kbdIdleOff.load(std::memory_order_acquire) && dev && FXHelper::IsKeyboardDevice(*dev);
+				byte fbright = (byte)(kbdForcedOff ? 0 :
+					(current.light ?
+						conf->stateDimmed && conf->dimPowerButton ? conf->dimmingPower : conf->fullPower
+						: src->finalBrightness));
 				if (dev && dev->present && dev->dev) {
 					if (conf->afx_dev.SetDeviceBrightness(&(*dev), fbright, pbstate)) {
-						if (!(src->softwareOverrideActive.load(std::memory_order_acquire) &&
-							dev->dev && (dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI))) {
+						if (!kbdForcedOff && current.actsize != 2 &&
+							!(src->softwareOverrideActive.load(std::memory_order_acquire) &&
+								dev->dev && (dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI))) {
 							src->ClearAndRefresh();
 						}
 					}
@@ -1075,5 +1092,208 @@ void FXHelper::ApplyMouseLowBatteryRed(bool active)
 	}
 	if (touched) {
 		QueryUpdate(1);
+	}
+}
+
+bool FXHelper::IsKeyboardLightName(const std::string& name)
+{
+	if (name.empty()) return false;
+	std::string lower;
+	lower.reserve(name.size());
+	for (unsigned char ch : name) {
+		lower.push_back(static_cast<char>(std::tolower(ch)));
+	}
+	if (lower.find("keyboard") != std::string::npos ||
+		lower.find("kbd") != std::string::npos ||
+		lower.find("keyb") != std::string::npos ||
+		lower.find("macro") != std::string::npos) {
+		return true;
+	}
+	size_t pos = 0;
+	while ((pos = lower.find("kb", pos)) != std::string::npos) {
+		bool leftOk = (pos == 0) || !std::isalnum(static_cast<unsigned char>(lower[pos - 1]));
+		bool rightOk = (pos + 2 >= lower.size()) || !std::isalnum(static_cast<unsigned char>(lower[pos + 2]));
+		if (leftOk && rightOk) {
+			return true;
+		}
+		pos += 2;
+	}
+	return false;
+}
+
+bool FXHelper::IsKeyboardDevice(const AlienFX_SDK::Afx_device& dev)
+{
+	auto toLower = [](const std::string& s) {
+		std::string out;
+		out.reserve(s.size());
+		for (unsigned char ch : s) {
+			out.push_back(static_cast<char>(std::tolower(ch)));
+		}
+		return out;
+	};
+
+	if (dev.vid == 0x0461 || (dev.dev && dev.dev->version == AlienFX_SDK::API_V7)) {
+		return false;
+	}
+	std::string lowerName = toLower(dev.name);
+	std::string lowerDesc = dev.dev ? toLower(dev.dev->description) : std::string();
+	if (lowerName.find("mouse") != std::string::npos || lowerName.find("610m") != std::string::npos ||
+		lowerDesc.find("mouse") != std::string::npos || lowerDesc.find("610m") != std::string::npos) {
+		return false;
+	}
+
+	if (dev.dev && dev.dev->version == AlienFX_SDK::API_ACPI) {
+		return true;
+	}
+	if (dev.vid == 0x187c || (dev.dev && dev.dev->version == AlienFX_SDK::API_V4)) {
+		return false;
+	}
+	if (dev.vid == 0x0d62 || dev.vid == 0x04f2 ||
+		(dev.dev && (dev.dev->version == AlienFX_SDK::API_V5 || dev.dev->version == AlienFX_SDK::API_V8))) {
+		return true;
+	}
+	if (lowerName.find("keyboard") != std::string::npos || lowerName.find("kbd") != std::string::npos ||
+		lowerDesc.find("keyboard") != std::string::npos || lowerDesc.find("kbd") != std::string::npos) {
+		return true;
+	}
+	return false;
+}
+
+bool FXHelper::HasDedicatedKeyboardDevice() const
+{
+	if (!conf) return false;
+	for (const auto& dev : conf->afx_dev.fxdevs) {
+		if (dev.present && dev.dev && IsKeyboardDevice(dev)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void FXHelper::RefreshKeyboardOnly()
+{
+	if (!conf || !conf->activeProfile || kbdIdleOff.load(std::memory_order_acquire)) {
+		return;
+	}
+	bool hasDedicated = HasDedicatedKeyboardDevice();
+	std::set<WORD> touchedPids;
+
+	struct ProfileRefreshGuard {
+		bool prev;
+		ProfileRefreshGuard() : prev(tl_inProfileRefresh) { tl_inProfileRefresh = true; }
+		~ProfileRefreshGuard() { tl_inProfileRefresh = prev; }
+	} refreshGuard;
+
+	conf->modifyProfile.lockRead();
+	for (groupset& it : conf->activeProfile->lightsets) {
+		if (it.color.empty()) continue;
+		AlienFX_SDK::Afx_group* grp = conf->afx_dev.GetGroupById(it.group);
+		if (!grp || grp->lights.empty()) continue;
+		for (const auto& gl : grp->lights) {
+			AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(gl.did);
+			if (!dev || !dev->present || !dev->dev) continue;
+			if ((conf->afx_dev.GetFlags(dev, gl.lid) & ALIENFX_FLAG_POWER) != 0) continue;
+
+			bool isKbdTarget = IsKeyboardDevice(*dev);
+			if (!isKbdTarget && !hasDedicated) {
+				auto* lmap = conf->afx_dev.GetMappingByDev(dev, gl.lid);
+				isKbdTarget = (lmap && IsKeyboardLightName(lmap->name));
+			}
+			if (isKbdTarget) {
+				SetLight(gl.lgh, &it.color);
+				touchedPids.insert(dev->pid);
+			}
+		}
+	}
+	conf->modifyProfile.unlockRead();
+
+	bool swActive = softwareOverrideActive.load(std::memory_order_acquire);
+	for (WORD pid : touchedPids) {
+		AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(pid);
+		if (!dev || !dev->present || !dev->dev) continue;
+		if (swActive && (dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI)) {
+			continue;
+		}
+		LightQueryElement updEl{ 0, 1 };
+		QueryCommand(pid, updEl);
+	}
+}
+
+void FXHelper::SetKeyboardIdleOff(bool off)
+{
+	if (!conf) return;
+	bool prev = kbdIdleOff.exchange(off, std::memory_order_acq_rel);
+	if (prev == off) return;
+
+	bool hasDedicated = HasDedicatedKeyboardDevice();
+	if (off) {
+		AlienFX_SDK::Afx_action blackAct{ AlienFX_SDK::AlienFX_A_Color, 0, 0, 0, 0, 0 };
+		for (auto& dev : conf->afx_dev.fxdevs) {
+			if (!dev.present || !dev.dev) continue;
+			if (IsKeyboardDevice(dev)) {
+				LightQueryElement clearEl{ 0, 5 };
+				QueryCommand(dev.pid, clearEl);
+				LightQueryElement brEl{ 0, 2, 2 };
+				QueryCommand(dev.pid, brEl);
+				if (dev.dev->version == AlienFX_SDK::API_V6) {
+					if (!dev.lights.empty()) {
+						for (const auto& l : dev.lights) {
+							if (l.flags & ALIENFX_FLAG_POWER) continue;
+							LightQueryElement el{ (byte)l.lightid, 0, 1 };
+							el.actions[0] = blackAct;
+							QueryCommand(dev.pid, el);
+						}
+					} else {
+						for (byte z = 0; z < 16; z++) {
+							LightQueryElement el{ z, 0, 1 };
+							el.actions[0] = blackAct;
+							QueryCommand(dev.pid, el);
+						}
+					}
+					LightQueryElement updEl{ 1, 1 };
+					QueryCommand(dev.pid, updEl);
+				}
+			} else if (!hasDedicated) {
+				bool any = false;
+				for (const auto& l : dev.lights) {
+					if (!(l.flags & ALIENFX_FLAG_POWER) && IsKeyboardLightName(l.name)) {
+						LightQueryElement el{ (byte)l.lightid, 0, 1 };
+						el.actions[0] = blackAct;
+						QueryCommand(dev.pid, el);
+						any = true;
+					}
+				}
+				if (any) {
+					LightQueryElement updEl{ 0, 1 };
+					QueryCommand(dev.pid, updEl);
+				}
+			}
+		}
+	} else {
+		if (!conf->lightsOn || !conf->stateOn) {
+			return;
+		}
+		for (auto& dev : conf->afx_dev.fxdevs) {
+			if (!dev.present || !dev.dev) continue;
+			if (IsKeyboardDevice(dev)) {
+				LightQueryElement clearEl{ 0, 5 };
+				QueryCommand(dev.pid, clearEl);
+				LightQueryElement brEl{ 0, 2, 2 };
+				QueryCommand(dev.pid, brEl);
+			} else if (!hasDedicated) {
+				bool hasKbdLight = false;
+				for (const auto& l : dev.lights) {
+					if (!(l.flags & ALIENFX_FLAG_POWER) && IsKeyboardLightName(l.name)) {
+						hasKbdLight = true;
+						break;
+					}
+				}
+				if (hasKbdLight) {
+					LightQueryElement clearEl{ 0, 5 };
+					QueryCommand(dev.pid, clearEl);
+				}
+			}
+		}
+		RefreshKeyboardOnly();
 	}
 }

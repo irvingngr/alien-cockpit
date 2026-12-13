@@ -23,7 +23,7 @@ const state = {
   devices: [],
   profiles: [],
   activeProfileId: 0,
-  settings: { lightsOn: true, brightness: 255, startWindows: false, startMinimized: true, startupIntro: true, introStyle: 0, wavesMode: false, favorites: [] },
+  settings: { lightsOn: true, brightness: 255, startWindows: false, startMinimized: true, startupIntro: true, introStyle: 0, wavesMode: false, autoScreenOff: false, autoScreenOffSec: 300, autoKbdOff: false, autoKbdOffSec: 60, favorites: [] },
   wavesMode: false,
   favorites: [],
   lastSensors: [],
@@ -2544,6 +2544,111 @@ function initLedProbeDeck() {
   updateProbeDeckUI();
 }
 
+const IDLE_POWER_META = {
+  screen: {
+    toggleKey: 'autoScreenOff',
+    secKey: 'autoScreenOffSec',
+    toggleId: 'set-auto-screen-off',
+    valId: 'set-auto-screen-val',
+    unitId: 'set-auto-screen-unit',
+    badgeId: 'idle-screen-badge',
+    activeClass: 'active-screen',
+    presetAttr: 'data-idle-screen-sec',
+    minSec: 10,
+    maxSec: 14400,
+    defaultSec: 300
+  },
+  kbd: {
+    toggleKey: 'autoKbdOff',
+    secKey: 'autoKbdOffSec',
+    toggleId: 'set-auto-kbd-off',
+    valId: 'set-auto-kbd-val',
+    unitId: 'set-auto-kbd-unit',
+    badgeId: 'idle-kbd-badge',
+    activeClass: 'active-kbd',
+    presetAttr: 'data-idle-kbd-sec',
+    minSec: 5,
+    maxSec: 14400,
+    defaultSec: 60
+  }
+};
+
+function formatIdleDuration(sec) {
+  const total = Math.max(0, Math.round(Number(sec) || 0));
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  const rem = total % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
+}
+
+function clampIdleSec(kind, rawSec) {
+  const meta = IDLE_POWER_META[kind];
+  if (!meta) return 60;
+  const num = Number(rawSec);
+  if (!Number.isFinite(num)) return meta.defaultSec;
+  return Math.max(meta.minSec, Math.min(meta.maxSec, Math.round(num)));
+}
+
+function syncIdleControlGroup(kind, enabled, sec) {
+  const meta = IDLE_POWER_META[kind];
+  if (!meta) return;
+  const isOn = !!enabled;
+  const clampedSec = clampIdleSec(kind, sec);
+
+  const toggleEl = document.getElementById(meta.toggleId);
+  if (toggleEl) toggleEl.checked = isOn;
+
+  const badgeEl = document.getElementById(meta.badgeId);
+  if (badgeEl) {
+    badgeEl.textContent = isOn ? formatIdleDuration(clampedSec) : 'OFF';
+    badgeEl.classList.toggle(meta.activeClass, isOn);
+  }
+
+  const valEl = document.getElementById(meta.valId);
+  const unitEl = document.getElementById(meta.unitId);
+  const useMinutes = clampedSec >= 60 && clampedSec % 60 === 0;
+  if (unitEl && document.activeElement !== unitEl && document.activeElement !== valEl) {
+    unitEl.value = useMinutes ? 'm' : 's';
+    unitEl.dataset.prevUnit = unitEl.value;
+  }
+  if (valEl && document.activeElement !== valEl && document.activeElement !== unitEl) {
+    const activeUnit = unitEl ? unitEl.value : (useMinutes ? 'm' : 's');
+    valEl.max = activeUnit === 'm' ? String(Math.floor(meta.maxSec / 60)) : String(meta.maxSec);
+    valEl.min = activeUnit === 'm' ? '1' : String(meta.minSec);
+    valEl.value = activeUnit === 'm' ? String(Math.max(1, Math.round(clampedSec / 60))) : String(clampedSec);
+  }
+
+  document.querySelectorAll(`[${meta.presetAttr}]`).forEach((btn) => {
+    const pSec = Number(btn.getAttribute(meta.presetAttr));
+    btn.classList.toggle('active', isOn && pSec === clampedSec);
+  });
+}
+
+function commitIdleDuration(kind, forceEnable) {
+  const meta = IDLE_POWER_META[kind];
+  if (!meta) return;
+  const toggleEl = document.getElementById(meta.toggleId);
+  const valEl = document.getElementById(meta.valId);
+  const unitEl = document.getElementById(meta.unitId);
+
+  const unit = unitEl ? unitEl.value : 's';
+  const rawVal = valEl ? Number(valEl.value) : NaN;
+  const rawSec = Number.isFinite(rawVal) ? (unit === 'm' ? rawVal * 60 : rawVal) : (state.settings[meta.secKey] || meta.defaultSec);
+  const clampedSec = clampIdleSec(kind, rawSec);
+  const nextEnabled = (forceEnable !== undefined) ? !!forceEnable : (toggleEl ? !!toggleEl.checked : !!state.settings[meta.toggleKey]);
+
+  state.settings[meta.secKey] = clampedSec;
+  state.settings[meta.toggleKey] = nextEnabled;
+  if (document.activeElement === valEl) valEl.blur();
+  syncIdleControlGroup(kind, nextEnabled, clampedSec);
+
+  sendCommand({
+    cmd: 'setSettings',
+    [meta.toggleKey]: nextEnabled,
+    [meta.secKey]: clampedSec
+  });
+}
+
 function applyFullState(data) {
   state.devices = data.devices || [];
   state.profiles = data.profiles || [];
@@ -2605,6 +2710,8 @@ function applyFullState(data) {
     if (setCpArgs && document.activeElement !== setCpArgs && data.settings.copilotAppArgs !== undefined) {
       setCpArgs.value = data.settings.copilotAppArgs || '';
     }
+    syncIdleControlGroup('screen', data.settings.autoScreenOff, data.settings.autoScreenOffSec ?? 300);
+    syncIdleControlGroup('kbd', data.settings.autoKbdOff, data.settings.autoKbdOffSec ?? 60);
   }
 
   if (Array.isArray(data.fanCurves) && data.fanCurves.length > 0 && Array.isArray(data.fanCurves[0].points) && data.fanCurves[0].points.length > 0) {
@@ -3149,6 +3256,63 @@ function initMiscActions() {
       }
     });
   });
+
+  ['screen', 'kbd'].forEach((kind) => {
+    const meta = IDLE_POWER_META[kind];
+    const toggleEl = document.getElementById(meta.toggleId);
+    const valEl = document.getElementById(meta.valId);
+    const unitEl = document.getElementById(meta.unitId);
+
+    if (toggleEl) {
+      toggleEl.addEventListener('change', (e) => {
+        commitIdleDuration(kind, e.target.checked);
+      });
+    }
+    if (valEl) {
+      valEl.addEventListener('change', () => commitIdleDuration(kind));
+      valEl.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitIdleDuration(kind);
+        }
+      });
+    }
+    if (unitEl) {
+      unitEl.dataset.prevUnit = unitEl.value;
+      unitEl.addEventListener('change', () => {
+        const prevUnit = unitEl.dataset.prevUnit || 's';
+        const nextUnit = unitEl.value;
+        if (valEl && prevUnit !== nextUnit) {
+          const curVal = Number(valEl.value);
+          if (Number.isFinite(curVal)) {
+            if (prevUnit === 'm' && nextUnit === 's') {
+              valEl.value = String(clampIdleSec(kind, curVal * 60));
+            } else if (prevUnit === 's' && nextUnit === 'm') {
+              valEl.value = String(Math.min(Math.floor(meta.maxSec / 60), Math.max(1, Math.round(curVal / 60))));
+            }
+          }
+          valEl.max = nextUnit === 'm' ? String(Math.floor(meta.maxSec / 60)) : String(meta.maxSec);
+          valEl.min = nextUnit === 'm' ? '1' : String(meta.minSec);
+        }
+        unitEl.dataset.prevUnit = nextUnit;
+        commitIdleDuration(kind);
+      });
+    }
+    document.querySelectorAll(`[${meta.presetAttr}]`).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const presetSec = clampIdleSec(kind, Number(btn.getAttribute(meta.presetAttr)));
+        state.settings[meta.secKey] = presetSec;
+        state.settings[meta.toggleKey] = true;
+        if (valEl && document.activeElement === valEl) valEl.blur();
+        syncIdleControlGroup(kind, true, presetSec);
+        sendCommand({
+          cmd: 'setSettings',
+          [meta.toggleKey]: true,
+          [meta.secKey]: presetSec
+        });
+      });
+    });
+  });
 }
 
 const PERF_PROFILE_DESCRIPTIONS = {
@@ -3504,7 +3668,7 @@ document.addEventListener('DOMContentLoaded', () => {
     applyFullState({
       devices: [{ pid: 0x550, name: 'Alienware Integrated Keyboard (Preview)', lights: [{ id: 1, name: 'WASD Cluster' }, { id: 2, name: 'Logo Emblem' }] }],
       profiles: [{ id: 0, name: 'Default', isDefault: true, active: true }, { id: 1, name: 'Orbital Gaming', isDefault: false, active: false }],
-      settings: { lightsOn: true, brightness: 255, startWindows: true, startMinimized: true, startupIntro: true, introStyle: 0, wavesMode: false, favorites: ['#00f0ff', '#fcee0a'] }
+      settings: { lightsOn: true, brightness: 255, startWindows: true, startMinimized: true, startupIntro: true, introStyle: 0, wavesMode: false, autoScreenOff: false, autoScreenOffSec: 300, autoKbdOff: false, autoKbdOffSec: 60, favorites: ['#00f0ff', '#fcee0a'] }
     });
     applyTelemetry({
       system: { cpu: 24, temp: 54, batt: 88 },

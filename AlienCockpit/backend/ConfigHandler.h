@@ -210,6 +210,10 @@ public:
 	DWORD touchpadTimeout;
 	DWORD lowBatteryAlert;
 	DWORD copilotRemap;
+	DWORD autoScreenOff;
+	DWORD autoScreenOffSec;
+	DWORD autoKbdOff;
+	DWORD autoKbdOffSec;
 
 	string introText;
 	string favoriteColors;

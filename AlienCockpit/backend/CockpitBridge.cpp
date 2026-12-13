@@ -556,6 +556,10 @@ std::string CockpitBridge::BuildFullStateJson() {
     settings["copilotRemap"] = (conf->copilotRemap != 0);
     settings["copilotAppPath"] = conf->copilotAppPath;
     settings["copilotAppArgs"] = conf->copilotAppArgs;
+    settings["autoScreenOff"] = (conf->autoScreenOff != 0);
+    settings["autoScreenOffSec"] = static_cast<int>(conf->autoScreenOffSec);
+    settings["autoKbdOff"] = (conf->autoKbdOff != 0);
+    settings["autoKbdOffSec"] = static_cast<int>(conf->autoKbdOffSec);
     settings["isAdmin"] = (IsUserAnAdmin() != FALSE);
     {
         SimpleJson::Value favs = SimpleJson::Value::Array();
@@ -737,6 +741,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
             g_introActive = false;
             g_introWaitReady = false;
             fxhl->softwareOverrideActive.store(false, std::memory_order_release);
+            fxhl->kbdIdleOff.store(false, std::memory_order_release);
+        } else if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->kbdIdleOff.store(false, std::memory_order_release);
+            NotifyKeyboardWake();
         }
         fxhl->SetState(true);
         if (conf->lightsOn) {
@@ -748,6 +756,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if ((cmd == "toggleWaves" || cmd == "toggleSummer") && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         conf->wavesMode = msg.get("enabled").asBool(false) ? 1 : 0;
         if (msg.has("color")) {
             byte r = 0, g = 240, b = 255;
@@ -772,6 +784,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "setWavesOptions" && conf) {
+        if (fxhl && fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         if (msg.has("color")) {
             byte r = 0, g = 240, b = 255;
             HexToRgb(msg.get("color").asString("#00f0ff"), r, g, b);
@@ -786,6 +802,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "setBrightness" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->kbdIdleOff.store(false, std::memory_order_release);
+            NotifyKeyboardWake();
+        }
         int val = msg.get("value").asInt(100);
         if (val < 0) val = 0;
         if (val > 255) val = 255;
@@ -797,6 +817,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "applyZoneColor" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         g_probeActive = false;
         WORD pid = static_cast<WORD>(msg.get("pid").asInt(0));
         if (!pid) {
@@ -1114,6 +1138,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "probeLed" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         WORD pid = static_cast<WORD>(msg.get("pid").asInt(0));
         int lid = std::clamp(msg.get("lightId").asInt(0), 0, 255);
         AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(pid);
@@ -1128,6 +1156,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "endProbe" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->kbdIdleOff.store(false, std::memory_order_release);
+            NotifyKeyboardWake();
+        }
         g_probeActive = false;
         fxhl->softwareOverrideActive.store(false, std::memory_order_release);
         g_forceFullSoftwareFrame = true;
@@ -1154,6 +1186,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "previewLowBatteryAlert" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         g_probeActive = false;
         g_introActive = false;
         g_introWaitReady = false;
@@ -1220,6 +1256,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "emergencyWhite" && conf && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         g_probeActive = false;
         g_introActive = false;
         g_introWaitReady = false;
@@ -1394,6 +1434,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "activateProfile" && conf && eve && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         unsigned id = static_cast<unsigned>(msg.get("id").asInt(0));
         profile* p = conf->FindProfile(id);
         if (p) {
@@ -1422,6 +1466,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "applyGamePreset" && conf && eve && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         std::string presetName = msg.get("name").asString("Preset");
         std::string hex1 = msg.get("color").asString("#00f0ff");
         std::string hex2 = msg.get("color2").asString("#7b2cbf");
@@ -1517,6 +1565,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "restorePreset" && conf && eve && fxhl) {
+        if (fxhl->IsKeyboardIdleOff()) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        }
         profile* target = conf->FindProfile(g_prePresetProfileId);
         if (!target || target->id == 9999) {
             target = conf->FindDefaultProfile();
@@ -1927,6 +1979,14 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
         if (msg.has("enableEffects")) conf->enableEffects = msg.get("enableEffects").asBool(true) ? 1 : 0;
         if (msg.has("offOnBattery")) conf->offOnBattery = msg.get("offOnBattery").asBool(false) ? 1 : 0;
         if (msg.has("dimmedBatt")) conf->dimmedBatt = msg.get("dimmedBatt").asBool(false) ? 1 : 0;
+        if (msg.has("autoScreenOff")) conf->autoScreenOff = msg.get("autoScreenOff").asBool(false) ? 1 : 0;
+        if (msg.has("autoScreenOffSec")) {
+            conf->autoScreenOffSec = static_cast<DWORD>(std::clamp(msg.get("autoScreenOffSec").asInt(300), 10, 14400));
+        }
+        if (msg.has("autoKbdOff")) conf->autoKbdOff = msg.get("autoKbdOff").asBool(false) ? 1 : 0;
+        if (msg.has("autoKbdOffSec")) {
+            conf->autoKbdOffSec = static_cast<DWORD>(std::clamp(msg.get("autoKbdOffSec").asInt(60), 5, 14400));
+        }
         if (msg.has("fanControl")) {
             conf->fanControl = msg.get("fanControl").asBool(false) ? 1 : 0;
             if (eve) eve->ToggleFans();
@@ -1945,6 +2005,10 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
         }
         conf->Save();
         if (fxhl) {
+            if (!conf->autoKbdOff && fxhl->IsKeyboardIdleOff()) {
+                fxhl->SetKeyboardIdleOff(false);
+                NotifyKeyboardWake();
+            }
             fxhl->SetState(true);
             fxhl->Refresh(true);
         }
@@ -2087,6 +2151,10 @@ void CockpitBridge::TriggerStartupIntro(int styleOverride) {
         if (fxhl) fxhl->softwareOverrideActive.store(false, std::memory_order_release);
         return;
     }
+    if (fxhl && fxhl->IsKeyboardIdleOff()) {
+        fxhl->SetKeyboardIdleOff(false);
+        NotifyKeyboardWake();
+    }
     g_probeActive = false;
     if (fxhl) fxhl->softwareOverrideActive.store(true, std::memory_order_release);
     g_lastSentRgb.clear();
@@ -2095,6 +2163,36 @@ void CockpitBridge::TriggerStartupIntro(int styleOverride) {
     g_introActive = true;
     g_introWaitReady = true;
     g_introStartMs = GetTickCount64();
+}
+
+void CockpitBridge::NotifyKeyboardWake() {
+    if (conf && fxhl) {
+        bool hasDedicated = fxhl->HasDedicatedKeyboardDevice();
+        for (auto it = g_lastSentRgb.begin(); it != g_lastSentRgb.end(); ) {
+            WORD pid = LOWORD(it->first);
+            WORD lid = HIWORD(it->first);
+            AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(pid);
+            bool eraseEntry = false;
+            if (!dev || !dev->dev) {
+                eraseEntry = true;
+            } else if (FXHelper::IsKeyboardDevice(*dev)) {
+                eraseEntry = true;
+            } else if (!hasDedicated) {
+                auto* lmap = conf->afx_dev.GetMappingByDev(dev, lid);
+                if (lmap && FXHelper::IsKeyboardLightName(lmap->name)) {
+                    eraseEntry = true;
+                }
+            }
+            if (eraseEntry) {
+                it = g_lastSentRgb.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    } else {
+        g_lastSentRgb.clear();
+    }
+    g_forceFullSoftwareFrame = true;
 }
 
 void CockpitBridge::NotifyKeyPress(unsigned long vkCode) {
@@ -2267,6 +2365,8 @@ void CockpitBridge::StepAnimatedEffects() {
     }
     if (g_probeActive) return;
 
+    const bool kbdIdleOff = fxhl->IsKeyboardIdleOff();
+
     auto sameFrame = [](const AlienFX_SDK::Afx_action& a, const AlienFX_SDK::Afx_action& b) -> bool {
         return a.r == b.r && a.g == b.g && a.b == b.b;
     };
@@ -2279,6 +2379,7 @@ void CockpitBridge::StepAnimatedEffects() {
             bool deviceBusy = false;
             for (const auto& dev : conf->afx_dev.fxdevs) {
                 if (!dev.present || !dev.dev) continue;
+                if (kbdIdleOff && FXHelper::IsKeyboardDevice(dev)) continue;
                 if (dev.dev->version != AlienFX_SDK::API_V5 &&
                     dev.dev->version != AlienFX_SDK::API_ACPI) {
                     continue;
@@ -2318,6 +2419,7 @@ void CockpitBridge::StepAnimatedEffects() {
             bool anyIntroSkipped = false;
             for (const auto& dev : conf->afx_dev.fxdevs) {
                 if (!dev.present || !dev.dev) continue;
+                if (kbdIdleOff && FXHelper::IsKeyboardDevice(dev)) continue;
                 if (dev.dev->version != AlienFX_SDK::API_V5 &&
                     dev.dev->version != AlienFX_SDK::API_ACPI) {
                     continue;
@@ -2452,7 +2554,7 @@ void CockpitBridge::StepAnimatedEffects() {
                 s_lowBattCondition = (sps.ACLineStatus == 0 && sps.BatteryLifePercent < 30 && sps.BatteryLifePercent != 255);
             }
         }
-        if (s_lowBattCondition && !s_lowBattActive &&
+        if (!kbdIdleOff && s_lowBattCondition && !s_lowBattActive &&
             (s_lastLowBattTriggerMs == 0 || (nowMs - s_lastLowBattTriggerMs) >= 300000)) {
             s_lowBattIsPreview = false;
             s_lowBattActive = true;
@@ -2470,6 +2572,11 @@ void CockpitBridge::StepAnimatedEffects() {
         s_lowBattCondition = false;
     }
 
+    if (s_lowBattActive && !s_lowBattIsPreview && kbdIdleOff) {
+        s_lowBattActive = false;
+        fxhl->softwareOverrideActive.store(false, std::memory_order_release);
+    }
+
     if (s_lowBattActive) {
         ULONGLONG elapsed = (nowMs >= s_lowBattStartMs) ? (nowMs - s_lowBattStartMs) : 0;
         if (elapsed < 2000) {
@@ -2477,6 +2584,7 @@ void CockpitBridge::StepAnimatedEffects() {
             bool battUpdated = false;
             for (const auto& dev : conf->afx_dev.fxdevs) {
                 if (!dev.present || !dev.dev) continue;
+                if (kbdIdleOff && FXHelper::IsKeyboardDevice(dev)) continue;
                 if (dev.dev->version != AlienFX_SDK::API_V5 &&
                     dev.dev->version != AlienFX_SDK::API_ACPI) {
                     continue;
@@ -2619,6 +2727,17 @@ void CockpitBridge::StepAnimatedEffects() {
         for (const auto& gl : grp->lights) {
             AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(gl.did);
             if (!dev || !dev->present || !dev->dev) continue;
+            if (kbdIdleOff) {
+                if (FXHelper::IsKeyboardDevice(*dev)) {
+                    continue;
+                }
+                if (!fxhl->HasDedicatedKeyboardDevice()) {
+                    auto* lmap = conf->afx_dev.GetMappingByDev(dev, gl.lid);
+                    if (lmap && FXHelper::IsKeyboardLightName(lmap->name)) {
+                        continue;
+                    }
+                }
+            }
             bool isV4 = (dev->dev->version == AlienFX_SDK::API_V4);
             if (!isV4 &&
                 dev->dev->version != AlienFX_SDK::API_V5 &&
@@ -2791,6 +2910,9 @@ void CockpitBridge::StepAnimatedEffects() {
     if (needWavePass || isFading) {
         for (const auto& dev : conf->afx_dev.fxdevs) {
             if (!dev.present || !dev.dev) continue;
+            if (kbdIdleOff && FXHelper::IsKeyboardDevice(dev)) {
+                continue;
+            }
             if (dev.dev->version != AlienFX_SDK::API_V5 &&
                 dev.dev->version != AlienFX_SDK::API_ACPI) {
                 continue;

@@ -49,6 +49,8 @@ enum class IconKind {
     Keyboard,
     Battery,
     Bulb,
+    Monitor,
+    Clock,
     Fan,
     Palette,
     Sparkles,
@@ -229,6 +231,16 @@ static std::wstring PerfProfileDisplayName(const std::string& key) {
     if (key == "overdrive")   return L"Overdrive";
     if (key == "custom")      return L"Custom";
     return L"Balanced";
+}
+
+static std::wstring FormatIdleTimeoutShort(int sec) {
+    if (sec < 60) {
+        return std::to_wstring(sec) + L"s";
+    }
+    if (sec % 60 == 0) {
+        return std::to_wstring(sec / 60) + L"m";
+    }
+    return std::to_wstring(sec / 60) + L"m " + std::to_wstring(sec % 60) + L"s";
 }
 
 static void DrawCheckmark(Graphics& g, float cx, float cy, float s, Color col) {
@@ -479,6 +491,22 @@ static void DrawVectorIcon(Graphics& g, IconKind kind, float cx, float cy, float
         g.DrawLine(&xPen, cx + 4.4f * s, cy - 4.4f * s, cx - 4.4f * s, cy + 4.4f * s);
         break;
     }
+    case IconKind::Monitor: {
+        GraphicsPath scrPath;
+        AddRoundedRectPath(scrPath, cx - 6.8f * s, cy - 5.2f * s, 13.6f * s, 8.8f * s, 1.8f * s);
+        g.FillPath(&softFill, &scrPath);
+        g.DrawPath(&pen, &scrPath);
+        g.DrawLine(&pen, cx, cy + 3.6f * s, cx, cy + 5.7f * s);
+        g.DrawLine(&pen, cx - 3.4f * s, cy + 5.9f * s, cx + 3.4f * s, cy + 5.9f * s);
+        break;
+    }
+    case IconKind::Clock: {
+        g.FillEllipse(&softFill, cx - 6.0f * s, cy - 6.0f * s, 12.0f * s, 12.0f * s);
+        g.DrawEllipse(&pen, cx - 6.0f * s, cy - 6.0f * s, 12.0f * s, 12.0f * s);
+        g.DrawLine(&pen, cx, cy, cx, cy - 3.4f * s);
+        g.DrawLine(&pen, cx, cy, cx + 2.6f * s, cy + 1.4f * s);
+        break;
+    }
     default:
         break;
     }
@@ -688,6 +716,96 @@ static std::vector<MenuItem> BuildMainMenuItems(const TraySnapshot& snap) {
             : Color(255, 100, 116, 139);
         lights.action = "toggleLights";
         items.push_back(std::move(lights));
+    }
+
+    // 5b. Auto Screen Off (keep PC awake, no Windows lock)
+    {
+        MenuItem scr;
+        scr.kind = ItemKind::Action;
+        scr.icon = IconKind::Monitor;
+        scr.iconColor = snap.autoScreenOff ? Color(255, 56, 189, 248) : Color(255, 100, 116, 139);
+        scr.label = L"Auto Screen Off";
+        scr.checked = snap.autoScreenOff;
+        scr.rightText = snap.autoScreenOff ? FormatIdleTimeoutShort(snap.autoScreenOffSec) : L"OFF";
+        scr.rightColor = snap.autoScreenOff ? Color(255, 56, 189, 248) : Color(255, 100, 116, 139);
+        scr.action = "toggleAutoScreenOff";
+
+        MenuItem toggleSub;
+        toggleSub.kind = ItemKind::Action;
+        toggleSub.icon = IconKind::Monitor;
+        toggleSub.iconColor = scr.iconColor;
+        toggleSub.label = snap.autoScreenOff ? L"Disable Auto Screen Off" : L"Enable Auto Screen Off";
+        toggleSub.checked = snap.autoScreenOff;
+        toggleSub.action = "toggleAutoScreenOff";
+        scr.children.push_back(std::move(toggleSub));
+        scr.children.push_back(MenuItem{ ItemKind::Separator });
+
+        static const int kScreenPresets[] = { 30, 60, 120, 300, 600, 900, 1800 };
+        for (int sec : kScreenPresets) {
+            MenuItem p;
+            p.kind = ItemKind::Action;
+            p.icon = IconKind::Clock;
+            p.iconColor = Color(255, 56, 189, 248);
+            p.label = FormatIdleTimeoutShort(sec);
+            p.checked = (snap.autoScreenOff && snap.autoScreenOffSec == sec);
+            p.action = "screenOffSec:" + std::to_string(sec);
+            scr.children.push_back(std::move(p));
+        }
+        scr.children.push_back(MenuItem{ ItemKind::Separator });
+        MenuItem cfg;
+        cfg.kind = ItemKind::Action;
+        cfg.icon = IconKind::Sliders;
+        cfg.iconColor = Color(255, 148, 163, 184);
+        cfg.label = L"Configure in System...";
+        cfg.action = "nav:settings";
+        scr.children.push_back(std::move(cfg));
+
+        items.push_back(std::move(scr));
+    }
+
+    // 5c. Auto Keyboard Off (LEDs off only, chassis & mouse remain active)
+    {
+        MenuItem kbd;
+        kbd.kind = ItemKind::Action;
+        kbd.icon = IconKind::Keyboard;
+        kbd.iconColor = snap.autoKbdOff ? Color(255, 168, 85, 247) : Color(255, 100, 116, 139);
+        kbd.label = L"Auto Keyboard Off";
+        kbd.checked = snap.autoKbdOff;
+        kbd.rightText = snap.autoKbdOff ? FormatIdleTimeoutShort(snap.autoKbdOffSec) : L"OFF";
+        kbd.rightColor = snap.autoKbdOff ? Color(255, 168, 85, 247) : Color(255, 100, 116, 139);
+        kbd.action = "toggleAutoKbdOff";
+
+        MenuItem toggleSub;
+        toggleSub.kind = ItemKind::Action;
+        toggleSub.icon = IconKind::Keyboard;
+        toggleSub.iconColor = kbd.iconColor;
+        toggleSub.label = snap.autoKbdOff ? L"Disable Auto Keyboard Off" : L"Enable Auto Keyboard Off";
+        toggleSub.checked = snap.autoKbdOff;
+        toggleSub.action = "toggleAutoKbdOff";
+        kbd.children.push_back(std::move(toggleSub));
+        kbd.children.push_back(MenuItem{ ItemKind::Separator });
+
+        static const int kKbdPresets[] = { 15, 30, 60, 120, 300, 600 };
+        for (int sec : kKbdPresets) {
+            MenuItem p;
+            p.kind = ItemKind::Action;
+            p.icon = IconKind::Clock;
+            p.iconColor = Color(255, 168, 85, 247);
+            p.label = FormatIdleTimeoutShort(sec);
+            p.checked = (snap.autoKbdOff && snap.autoKbdOffSec == sec);
+            p.action = "kbdOffSec:" + std::to_string(sec);
+            kbd.children.push_back(std::move(p));
+        }
+        kbd.children.push_back(MenuItem{ ItemKind::Separator });
+        MenuItem cfg;
+        cfg.kind = ItemKind::Action;
+        cfg.icon = IconKind::Sliders;
+        cfg.iconColor = Color(255, 148, 163, 184);
+        cfg.label = L"Configure in System...";
+        cfg.action = "nav:settings";
+        kbd.children.push_back(std::move(cfg));
+
+        items.push_back(std::move(kbd));
     }
 
     // 6. Thermal Mode submenu
@@ -923,7 +1041,7 @@ static void RenderMenuSurface(HWND hwnd, const std::vector<MenuItem>& items, int
                 rightReserve += 14.0f * s;
             }
             if (!it.rightText.empty()) {
-                float badgeW = 92.0f * s;
+                float badgeW = (it.rightText.size() <= 6) ? (62.0f * s) : (92.0f * s);
                 SolidBrush badgeBr(it.rightColor);
                 g.DrawString(it.rightText.c_str(), -1, fontBadge.get(),
                     RectF(static_cast<float>(w) - rightReserve - badgeW, y0, badgeW, rowH),
@@ -1038,7 +1156,7 @@ static void OpenSubMenuForIndex(int parentIdx) {
     g_subItems = parent.children;
 
     float s = GetScaleForHwnd(g_mainMenuHwnd);
-    int subW = static_cast<int>(std::round(212.0f * s));
+    int subW = static_cast<int>(std::round(232.0f * s));
     SIZE subSz = LayoutMenuItems(g_subItems, subW, s);
 
     RECT mainRc{};
@@ -1200,10 +1318,10 @@ static LRESULT CALLBACK MainMenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         int y = GET_Y_LPARAM(lParam);
         int idx = HitTestItems(g_mainItems, y);
         if (idx >= 0 && idx < static_cast<int>(g_mainItems.size())) {
-            if (!g_mainItems[idx].children.empty()) {
-                OpenSubMenuForIndex(idx);
-            } else {
+            if (!g_mainItems[idx].action.empty()) {
                 TriggerItemAction(g_mainItems[idx].action);
+            } else if (!g_mainItems[idx].children.empty()) {
+                OpenSubMenuForIndex(idx);
             }
         }
         return 0;
@@ -1235,10 +1353,10 @@ static LRESULT CALLBACK MainMenuWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             return 0;
         } else if (wParam == VK_RETURN) {
             if (g_mainHoverIdx >= 0 && g_mainHoverIdx < static_cast<int>(g_mainItems.size())) {
-                if (!g_mainItems[g_mainHoverIdx].children.empty()) {
-                    OpenSubMenuForIndex(g_mainHoverIdx);
-                } else {
+                if (!g_mainItems[g_mainHoverIdx].action.empty()) {
                     TriggerItemAction(g_mainItems[g_mainHoverIdx].action);
+                } else if (!g_mainItems[g_mainHoverIdx].children.empty()) {
+                    OpenSubMenuForIndex(g_mainHoverIdx);
                 }
             }
             return 0;
