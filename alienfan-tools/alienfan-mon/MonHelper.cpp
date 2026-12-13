@@ -1,5 +1,6 @@
 #include "MonHelper.h"
 #include <powrprof.h>
+#include <algorithm>
 
 #pragma comment(lib, "PowrProf.lib")
 
@@ -20,10 +21,42 @@ MonHelper::MonHelper() {
 	acpi = new AlienFan_SDK::Control();
 	IIDFromString(L"{be337238-0d82-4146-a960-4f3749d470c7}", &perfset);
 	if (acpi->Probe(fan_conf->diskSensors)) {
-		fan_conf->lastSelectedSensor = acpi->sensors.empty() ? 0 : acpi->sensors.front().sid;
+		WORD cpuSid = GetCpuSensorSid();
+		fan_conf->lastSelectedSensor = cpuSid ? cpuSid : (acpi->sensors.empty() ? 0 : acpi->sensors.front().sid);
 		fansize = (WORD)acpi->fans.size();
 		powerSize = (WORD)acpi->powers.size();
 		sensorSize = (WORD)acpi->sensors.size();
+
+		if (fan_conf && fan_conf->lastProf && cpuSid != 0) {
+			WORD gpuSid = GetGpuSensorSid();
+			auto isKnownSid = [&](WORD sid) -> bool {
+				for (const auto& asen : acpi->sensors) {
+					if (asen.sid == sid) return true;
+				}
+				return false;
+			};
+			for (auto& fanKv : fan_conf->lastProf->fanControls) {
+				byte fId = fanKv.first;
+				WORD targetSid = (fId < acpi->fans.size() && acpi->fans[fId].type == 6 && gpuSid != 0) ? gpuSid : cpuSid;
+				vector<pair<WORD, sen_block>> stale;
+				for (auto it = fanKv.second.begin(); it != fanKv.second.end(); ) {
+					if (!isKnownSid(it->first)) {
+						if (!it->second.points.empty()) {
+							stale.push_back({ targetSid, it->second });
+						}
+						it = fanKv.second.erase(it);
+					} else {
+						++it;
+					}
+				}
+				for (const auto& st : stale) {
+					if (fanKv.second.count(st.first) == 0 || !fanKv.second[st.first].active) {
+						fanKv.second[st.first] = st.second;
+					}
+				}
+			}
+		}
+
 		oldPower = GetPowerMode();
 		Start();
 		GetSensorData(true);
@@ -33,6 +66,60 @@ MonHelper::MonHelper() {
 MonHelper::~MonHelper() {
 	Stop();
 	delete acpi;
+}
+
+WORD MonHelper::GetCpuSensorSid() const {
+	if (!acpi || acpi->sensors.empty()) return 0;
+	for (const auto& s : acpi->sensors) {
+		if (s.type == 1 && s.index == 0x01) return s.sid;
+	}
+	for (const auto& s : acpi->sensors) {
+		if (s.type == 1) return s.sid;
+	}
+	return acpi->sensors.front().sid;
+}
+
+WORD MonHelper::GetGpuSensorSid() const {
+	if (!acpi || acpi->sensors.empty()) return 0;
+	for (const auto& s : acpi->sensors) {
+		if (s.type == 1 && s.index == 0x06) return s.sid;
+	}
+	for (const auto& s : acpi->sensors) {
+		if (s.type == 1 && s.index == 0x02) return s.sid;
+	}
+	return 0;
+}
+
+void MonHelper::UpdateExternalTemps(int cpuTempC, bool cpuIsDirectMsr, int gpuTempC, int diskTempC) {
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	extCpuTempC = (cpuTempC > 5 && cpuTempC < 125) ? cpuTempC : -1;
+	extCpuIsDirectMsr = cpuIsDirectMsr && (extCpuTempC > 0);
+	extGpuTempC = (gpuTempC > 5 && gpuTempC < 125) ? gpuTempC : -1;
+	extDiskTempC = (diskTempC > 5 && diskTempC < 125) ? diskTempC : -1;
+	extTempUpdatedMs = GetTickCount64();
+}
+
+short MonHelper::GetEffectiveSensorTemp(WORD sid) const {
+	std::lock_guard<std::recursive_mutex> lock(dataMutex);
+	short biosVal = senValues.count(sid) ? senValues.at(sid) : -1;
+	bool extFresh = (extTempUpdatedMs != 0 && (GetTickCount64() - extTempUpdatedMs) <= 6000ULL);
+	if (extFresh && sid != 0) {
+		WORD cpuSid = GetCpuSensorSid();
+		WORD gpuSid = GetGpuSensorSid();
+		if (sid == cpuSid && extCpuTempC > 5 && extCpuTempC < 125) {
+			if (extCpuIsDirectMsr) {
+				return (biosVal > 0) ? (std::max)(biosVal, static_cast<short>(extCpuTempC))
+					: static_cast<short>(extCpuTempC);
+			}
+			if (biosVal <= 0) {
+				return static_cast<short>(extCpuTempC);
+			}
+		} else if (sid == gpuSid && extGpuTempC > 5 && extGpuTempC < 125) {
+			return (biosVal > 0) ? (std::max)(biosVal, static_cast<short>(extGpuTempC))
+				: static_cast<short>(extGpuTempC);
+		}
+	}
+	return biosVal;
 }
 
 void MonHelper::SetOC(bool force)
@@ -319,18 +406,19 @@ WORD MonHelper::GetSensorData(bool forced) {
 	std::lock_guard<std::recursive_mutex> lock(dataMutex);
 	// update values:
 	if (forced || !monThread) {
-		// temps..
-#ifndef FANV1
-		if (acpi->m_Refresher) acpi->m_Refresher->Refresh(0);
-#endif
 		modified = false;
-		for (int i = 0; i < sensorSize; i++) {
+		for (int i = 0; i < sensorSize && i < (int)acpi->sensors.size(); i++) {
 			int temp = acpi->GetTempValue(i);
 			WORD sid = acpi->sensors[i].sid;
-			if (temp != senValues[sid]) {
-				modified = true;
-				senValues[sid] = temp;
-				maxTemps[sid] = max(maxTemps[sid], temp);
+			if (temp > 0 && temp <= 130) {
+				short sTemp = static_cast<short>(temp);
+				if (!senValues.count(sid) || senValues[sid] != sTemp) {
+					modified = true;
+					senValues[sid] = sTemp;
+					maxTemps[sid] = maxTemps.count(sid) ? (std::max)(maxTemps[sid], sTemp) : sTemp;
+				}
+			} else if (!senValues.count(sid)) {
+				senValues[sid] = -1;
 			}
 		}
 		// fans...
@@ -372,11 +460,40 @@ void CMonProc(LPVOID param) {
 		src->SetCurrentMode();
 
 		if (!src->powerMode) {
-			int cBoost;
+			auto evalCurve = [](const sen_block& blk, short t) -> int {
+				if (blk.points.size() < 2) return 0;
+				int boost = 0;
+				if (t <= blk.points.front().temp) {
+					boost = blk.points.front().boost;
+				} else if (t >= blk.points.back().temp) {
+					boost = blk.points.back().boost;
+				} else {
+					auto k = blk.points.begin() + 1;
+					for (; k != blk.points.end() && t > k->temp; k++);
+					if (k == blk.points.end()) {
+						boost = blk.points.back().boost;
+					} else {
+						auto ko = k - 1;
+						int dt = static_cast<int>(k->temp) - static_cast<int>(ko->temp);
+						if (dt <= 0) {
+							boost = k->boost;
+						} else {
+							boost = static_cast<int>(ko->boost) +
+								((static_cast<int>(k->boost) - static_cast<int>(ko->boost)) *
+								 (static_cast<int>(t) - static_cast<int>(ko->temp))) / dt;
+						}
+					}
+				}
+				if (t >= 95) boost = (std::max)(boost, 100);
+				else if (t >= 90) boost = (std::max)(boost, 85);
+				return (std::max)(0, (std::min)(100, boost));
+			};
+
 			for (auto& cIter : active->fanControls) {
 				// Check boost
 				byte fanID = cIter.first;
 				int curBoost = 0;
+				bool anyValidTemp = false;
 				{
 					std::lock_guard<std::recursive_mutex> lock(src->dataMutex);
 					for (auto fIter = cIter.second.begin(); fIter != cIter.second.end(); fIter++) {
@@ -384,19 +501,42 @@ void CMonProc(LPVOID param) {
 							sen_block* cur = &fIter->second;
 							WORD senID = fIter->first;
 							if (cur->points.size() < 2) continue;
-							auto k = cur->points.begin() + 1;
-							for (; k != cur->points.end() && src->senValues[senID] > k->temp; k++);
-							auto ko = k - 1;
-							cBoost = k == cur->points.end() || k->temp == ko->temp ? ko->boost :
-								ko->boost + ((k->boost - ko->boost) * (src->senValues[senID] - ko->temp))
-								/ (k->temp - ko->temp);
-							src->senBoosts[fanID][senID] = cBoost;
-							if (cBoost > curBoost) {
-								curBoost = cBoost;
-								src->lastBoost[fanID] = senID;
+
+							short t = src->GetEffectiveSensorTemp(senID);
+							if (t > 0 && t < 130) {
+								anyValidTemp = true;
+								int cBoost = evalCurve(*cur, t);
+								src->senBoosts[fanID][senID] = static_cast<byte>(cBoost);
+								if (cBoost > curBoost) {
+									curBoost = cBoost;
+									src->lastBoost[fanID] = senID;
+								}
+							}
+
+							if (fanID < acpi->fans.size() && acpi->fans[fanID].type == 6) {
+								WORD gpuSid = src->GetGpuSensorSid();
+								short gt = -1;
+								if (gpuSid != 0 && gpuSid != senID) {
+									gt = src->GetEffectiveSensorTemp(gpuSid);
+								} else if (gpuSid == 0 && src->extTempUpdatedMs != 0 &&
+									(GetTickCount64() - src->extTempUpdatedMs) <= 6000ULL &&
+									src->extGpuTempC > 5 && src->extGpuTempC < 125) {
+									gt = static_cast<short>(src->extGpuTempC);
+								}
+								if (gt > 5 && gt < 125) {
+									anyValidTemp = true;
+									int gBoost = evalCurve(*cur, gt);
+									if (gBoost > curBoost) {
+										curBoost = gBoost;
+										if (gpuSid != 0) src->lastBoost[fanID] = gpuSid;
+									}
+								}
 							}
 						}
 					}
+				}
+				if (!anyValidTemp) {
+					continue;
 				}
 				// Set boost
 				int curBoostRaw = (int)round((fan_conf->GetFanScale(fanID) * curBoost) / 100.0);

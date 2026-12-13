@@ -36,7 +36,7 @@ struct TraySnapshot {
     std::wstring activeProfileName;
     std::vector<ProfileChoice> profiles;
     std::vector<BatteryDeviceInfo> batteries;
-    std::wstring appVersion = L"v1.0.27";
+    std::wstring appVersion = L"v1.0.28";
 };
 
 using SnapshotProvider = std::function<TraySnapshot()>;

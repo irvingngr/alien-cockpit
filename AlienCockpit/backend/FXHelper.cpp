@@ -950,14 +950,18 @@ DWORD WINAPI CLightsProc(LPVOID param) {
 			} break;
 			case 2: { // set brightness
 				bool pbstate = current.light || src->finalPBState;// , needRefresh = false;
-				bool kbdForcedOff = src->kbdIdleOff.load(std::memory_order_acquire) && dev && FXHelper::IsKeyboardDevice(*dev);
-				byte fbright = (byte)(kbdForcedOff ? 0 :
+				bool isExplicitFadeBr = (current.actsize == 3);
+				bool isKbdDev = dev && FXHelper::IsKeyboardDevice(*dev);
+				bool kbdForcedOff = !isExplicitFadeBr && src->kbdIdleOff.load(std::memory_order_acquire) && isKbdDev;
+				byte fbright = (byte)(isExplicitFadeBr ? current.actions[0].r :
+					(kbdForcedOff ? 0 :
 					(current.light ?
 						conf->stateDimmed && conf->dimPowerButton ? conf->dimmingPower : conf->fullPower
-						: src->finalBrightness));
+						: src->finalBrightness)));
 				if (dev && dev->present && dev->dev) {
 					if (conf->afx_dev.SetDeviceBrightness(&(*dev), fbright, pbstate)) {
-						if (!kbdForcedOff && current.actsize != 2 &&
+						if (!kbdForcedOff && !isExplicitFadeBr && current.actsize != 2 &&
+							!(src->kbdIdleFading.load(std::memory_order_acquire) && isKbdDev) &&
 							!(src->softwareOverrideActive.load(std::memory_order_acquire) &&
 								dev->dev && (dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI))) {
 							src->ClearAndRefresh();
@@ -1170,7 +1174,7 @@ bool FXHelper::HasDedicatedKeyboardDevice() const
 	return false;
 }
 
-void FXHelper::RefreshKeyboardOnly()
+void FXHelper::RefreshKeyboardOnly(bool hardwareDevicesOnly)
 {
 	if (!conf || !conf->activeProfile || kbdIdleOff.load(std::memory_order_acquire)) {
 		return;
@@ -1200,6 +1204,11 @@ void FXHelper::RefreshKeyboardOnly()
 				isKbdTarget = (lmap && IsKeyboardLightName(lmap->name));
 			}
 			if (isKbdTarget) {
+				if (hardwareDevicesOnly &&
+					(dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI) &&
+					conf->activeProfile->effects[dev->devID].empty()) {
+					continue;
+				}
 				SetLight(gl.lgh, &it.color);
 				touchedPids.insert(dev->pid);
 			}
@@ -1219,9 +1228,45 @@ void FXHelper::RefreshKeyboardOnly()
 	}
 }
 
+void FXHelper::PrepareKeyboardFadeIn()
+{
+	kbdIdleOff.store(false, std::memory_order_release);
+	kbdIdleSleeping.store(false, std::memory_order_release);
+	if (!conf || !conf->lightsOn || !conf->stateOn) {
+		return;
+	}
+	bool hasDedicated = HasDedicatedKeyboardDevice();
+	for (auto& dev : conf->afx_dev.fxdevs) {
+		if (!dev.present || !dev.dev) continue;
+		if (IsKeyboardDevice(dev)) {
+			bool usesHwFade = (dev.dev->version == AlienFX_SDK::API_V8) ||
+				(conf->activeProfile && !conf->activeProfile->effects[dev.devID].empty());
+			if (!usesHwFade) {
+				LightQueryElement clearEl{ 0, 5 };
+				QueryCommand(dev.pid, clearEl);
+				LightQueryElement brEl{ 0, 2, 2 };
+				QueryCommand(dev.pid, brEl);
+			}
+		} else if (!hasDedicated) {
+			bool hasKbdLight = false;
+			for (const auto& l : dev.lights) {
+				if (!(l.flags & ALIENFX_FLAG_POWER) && IsKeyboardLightName(l.name)) {
+					hasKbdLight = true;
+					break;
+				}
+			}
+			if (hasKbdLight) {
+				LightQueryElement clearEl{ 0, 5 };
+				QueryCommand(dev.pid, clearEl);
+			}
+		}
+	}
+}
+
 void FXHelper::SetKeyboardIdleOff(bool off)
 {
 	if (!conf) return;
+	kbdIdleSleeping.store(off, std::memory_order_release);
 	bool prev = kbdIdleOff.exchange(off, std::memory_order_acq_rel);
 	if (prev == off) return;
 

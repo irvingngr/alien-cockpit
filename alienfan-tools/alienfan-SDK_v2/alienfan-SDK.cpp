@@ -26,13 +26,11 @@ namespace AlienFan_SDK {
 			nullptr, EOAC_NONE, nullptr);
 
 		if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, (void**)&m_WbemLocator)) && m_WbemLocator) {
-			m_WbemLocator->ConnectServer((BSTR)L"ROOT\\WMI", nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &m_WbemServices);
-			m_WbemLocator->ConnectServer((BSTR)L"ROOT\\Microsoft\\Windows\\Storage\\Providers_v2", nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &m_DiskService);
-			m_WbemLocator->ConnectServer((BSTR)L"ROOT\\LibreHardwareMonitor", nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &m_OHMService);
+			if (SUCCEEDED(m_WbemLocator->ConnectServer((BSTR)L"ROOT\\WMI", nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &m_WbemServices)) && m_WbemServices) {
+				CoSetProxyBlanket(m_WbemServices, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+					RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+			}
 			m_WbemLocator->Release();
-		}
-		if (SUCCEEDED(CoCreateInstance(CLSID_WbemRefresher, NULL, CLSCTX_INPROC_SERVER, IID_IWbemRefresher, (void**)&m_Refresher)) && m_Refresher) {
-			m_Refresher->QueryInterface(IID_IWbemConfigureRefresher, (void**)&m_pConfig);
 		}
 	}
 
@@ -62,8 +60,9 @@ namespace AlienFan_SDK {
 
 	int Control::CallWMIMethod(byte com, byte arg1, byte arg2) {
 		std::lock_guard<std::mutex> lock(g_sharedWmiMutex);
-		VARIANT result{ VT_I4 };
-		result.intVal = -1;
+		VARIANT result{};
+		VariantInit(&result);
+		int retVal = -1;
 		if (sysType >= 0 && m_WbemServices && m_InParamaters && m_instancePath.vt == VT_BSTR && m_instancePath.bstrVal) {
 			IWbemClassObject* m_outParameters = NULL;
 			VARIANT parameters = { VT_I4 };
@@ -71,75 +70,23 @@ namespace AlienFan_SDK {
 			m_InParamaters->Put(L"arg2", NULL, &parameters, 0);
 			if (SUCCEEDED(m_WbemServices->ExecMethod(m_instancePath.bstrVal,
 				commandList[functionID[sysType][com]], 0, NULL, m_InParamaters, &m_outParameters, NULL)) && m_outParameters) {
-				m_outParameters->Get(L"argr", 0, &result, nullptr, nullptr);
+				if (SUCCEEDED(m_outParameters->Get(L"argr", 0, &result, nullptr, nullptr)) &&
+					(result.vt == VT_I4 || result.vt == VT_UI4)) {
+					retVal = result.intVal;
+				}
 				m_outParameters->Release();
 			}
 		}
-		return result.intVal;
+		VariantClear(&result);
+		return retVal;
 	}
 
-	void Control::EnumSensors(IWbemServices* srv, const wchar_t* s_name, const LPCWSTR valuePath, string name, byte type) {
-		if (!srv || !m_pConfig || !m_Refresher) return;
-		long plID = 0;
-		IWbemHiPerfEnum* insts = NULL;
-		m_pConfig->AddEnum(srv, (BSTR)s_name, 0, NULL, &insts, &plID);
-		if (insts) {
-			vector<IWbemObjectAccess*> spInstance;
-			ULONG uNumOfInstances = 0;
-			m_Refresher->Refresh(0);
-			insts->GetObjects(0, 0, nullptr, &uNumOfInstances);
-			if (uNumOfInstances) {
-				spInstance.resize(uNumOfInstances, nullptr);
-				if (SUCCEEDED(insts->GetObjects(0, uNumOfInstances, spInstance.data(), &uNumOfInstances)) && uNumOfInstances) {
-					byte senID = 0;
-					for (ULONG idx = 0; idx < uNumOfInstances; ++idx) {
-						auto& i = spInstance[idx];
-						if (!i) continue;
-						VARIANT cTemp{}, vtype{}, vname{};
-						VariantInit(&cTemp);
-						VariantInit(&vtype);
-						VariantInit(&vname);
-						string lname;
-						if (type == 4) { // OHM sensors
-							if (SUCCEEDED(i->Get(L"SensorType", 0, &vtype, 0, 0)) && vtype.vt == VT_BSTR && vtype.bstrVal &&
-								!wcscmp(vtype.bstrVal, L"Temperature")) {
-								if (SUCCEEDED(i->Get(L"Name", 0, &vname, 0, 0)) && vname.vt == VT_BSTR && vname.bstrVal) {
-									for (size_t k = 0; k < wcslen(vname.bstrVal); k++)
-										lname += (char)vname.bstrVal[k];
-								}
-							}
-							else {
-								VariantClear(&cTemp);
-								VariantClear(&vtype);
-								VariantClear(&vname);
-								i->Release();
-								continue;
-							}
-						}
-						else {
-							lname = name + " sensor " + to_string(senID);
-						}
-						if (SUCCEEDED(i->Get(valuePath, 0, &cTemp, 0, 0)) &&
-							(type == 2 || (cTemp.vt == VT_I4 && cTemp.intVal > 0) || (cTemp.vt == VT_R4 && cTemp.fltVal > 0))) {
-							sensors.push_back({ { senID++,type }, lname, i, (BSTR)valuePath });
-						}
-						else {
-							i->Release();
-						}
-						VariantClear(&cTemp);
-						VariantClear(&vtype);
-						VariantClear(&vname);
-					}
-				}
-			}
-			insts->Release();
-#ifdef _TRACE_
-			printf("%d sensors of #%d added, %d total\n", uNumOfInstances, type, (int)sensors.size());
-#endif
-		}
+	void Control::EnumSensors(IWbemServices*, const wchar_t*, const LPCWSTR, string, byte) {
+		// Live ESIF, NVMe/SSD, and LibreHardwareMonitor temperatures are queried directly via PerformanceMonitor.
 	}
 
 	bool Control::Probe(bool diskSensors) {
+		(void)diskSensors;
 		IEnumWbemClassObject* enum_obj = NULL;
 #ifdef _TRACE_
 		if (m_WbemServices)
@@ -213,7 +160,7 @@ namespace AlienFan_SDK {
 #ifdef _TRACE_
 									printf("Sensor ID=%x found\n", funcID);
 #endif
-									sensors.push_back({ { vkind, 1 }, sensors.size() < 3 ? temp_names[sensors.size()] : "Sensor #" + to_string(sensors.size()) });
+									sensors.push_back({ { vkind, 1 }, "" });
 								}
 								else {
 									if (funcID > 0x8f) {
@@ -233,6 +180,39 @@ namespace AlienFan_SDK {
 								}
 								fIndex++;
 							}
+
+							bool hasGpu06 = false;
+							for (const auto& s : sensors) {
+								if (s.index == 0x06) {
+									hasGpu06 = true;
+									break;
+								}
+							}
+							for (auto& s : sensors) {
+								switch (s.index) {
+								case 0x01:
+									s.name = "CPU Internal Thermistor";
+									break;
+								case 0x06:
+									s.name = "GPU Internal Thermistor";
+									break;
+								case 0x02:
+									s.name = hasGpu06 ? "Motherboard / Ambient Thermistor" : "GPU Internal Thermistor";
+									break;
+								case 0x03:
+									s.name = hasGpu06 ? "VRM / Chassis Thermistor" : "Motherboard Thermistor";
+									break;
+								case 0x04:
+									s.name = "Memory / VRM Thermistor";
+									break;
+								case 0x05:
+									s.name = "Chassis Thermistor";
+									break;
+								default:
+									s.name = "BIOS Sensor #" + to_string((int)s.index);
+									break;
+								}
+							}
 #ifdef _TRACE_
 							printf("%d fans, %d sensors, %d Power modes found, last reply %x\n", (int)fans.size(), (int)sensors.size(), (int)powers.size(), funcID);
 #endif
@@ -242,13 +222,6 @@ namespace AlienFan_SDK {
 								powers.push_back(2);
 							}
 
-							// ESIF sensors
-							EnumSensors(m_WbemServices, L"EsifDeviceInformation", L"Temperature", "ESIF", 0);
-							// SSD sensors
-							if (diskSensors)
-								EnumSensors(m_DiskService, L"MSFT_PhysicalDiskToStorageReliabilityCounter", L"Temperature", "SSD", 2);
-							// OHM sensors
-							EnumSensors(m_OHMService, L"Sensor", L"Value", "", 4);
 							return true;
 						}
 				}
@@ -287,8 +260,8 @@ namespace AlienFan_SDK {
 			if (sensors[TempID].type == 1) {
 				// AWCC
 				int awt = CallWMIMethod(getTemp, sensors[TempID].index);
-				// Bugfix for AWCC temp - it can be up to 5000C!
-				return awt > 150 ? -1 : awt;
+				// Reject 0, negative errors, and >130C AWCC/ACPI glitches
+				return (awt < 1 || awt > 130) ? -1 : awt;
 			}
 			else if (sensors[TempID].instance) {
 				// ESIF, SSD, OHM

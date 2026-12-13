@@ -78,6 +78,25 @@ static std::unordered_map<DWORD, AlienFX_SDK::Afx_action> g_lastSentRgb;
 static CrossfadeState g_crossfade;
 static bool g_forceFullSoftwareFrame = true;
 
+enum class KbdFadeMode { Awake, FadingOut, Off, FadingIn };
+struct KbdIdleFadeState {
+    KbdFadeMode mode = KbdFadeMode::Awake;
+    ULONGLONG startMs = 0;
+    DWORD durationMs = 1200;
+    double startLevel = 1.0;
+    double currentLevel = 1.0;
+    bool forceNextFrame = false;
+    ULONGLONG lastLegacyStepMs = 0;
+    std::unordered_map<WORD, int> lastHwQuantStep;
+    std::unordered_map<WORD, ULONGLONG> lastHwStepMs;
+};
+static KbdIdleFadeState g_kbdFade;
+
+static bool UsesHwBrightnessFade(const AlienFX_SDK::Afx_device& dev) {
+    return dev.dev && (dev.dev->version == AlienFX_SDK::API_V8 ||
+        (conf && conf->activeProfile && !conf->activeProfile->effects[dev.devID].empty()));
+}
+
 static std::string SanitizeAlnum10(const std::string& raw) {
     std::string out;
     out.reserve(10);
@@ -236,18 +255,25 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
     PerformanceSnapshot perf = PerformanceMonitor::Sample(
         cpuPct, senSnap, fanSnap, sensorNamePairs, fanTypePairs);
 
+    if (mon) {
+        mon->UpdateExternalTemps(perf.cpuTempC, perf.cpuTempSource == "LHM", perf.gpuTempC, perf.diskTempC);
+    }
+
     auto safeD = [](double v, double def = 0.0) -> double {
         return std::isfinite(v) ? v : def;
     };
 
     int liveTemp = 0;
-    for (const auto& kv : senSnap) {
-        if (kv.second > liveTemp && kv.second < 130) {
-            liveTemp = static_cast<int>(kv.second);
-        }
-    }
-    if (liveTemp == 0 && perf.cpuTempC > 0) {
+    if (perf.cpuTempC > 0) {
         liveTemp = perf.cpuTempC;
+    } else if (perf.gpuTempC > 0) {
+        liveTemp = perf.gpuTempC;
+    } else {
+        for (const auto& kv : senSnap) {
+            if (kv.second > liveTemp && kv.second < 130) {
+                liveTemp = static_cast<int>(kv.second);
+            }
+        }
     }
     if (liveTemp == 0 && fxhl && fxhl->eData.Temp > 0) {
         liveTemp = static_cast<int>(fxhl->eData.Temp);
@@ -334,9 +360,12 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
         fanData["biosCode"] = static_cast<int>(curBiosCode);
         fanData["biosName"] = MonHelper::GetBiosPowerModeName(curBiosCode);
         SimpleJson::Value sensors = SimpleJson::Value::Array();
+        WORD cpuSid = mon->GetCpuSensorSid();
+        WORD gpuSid = mon->GetGpuSensorSid();
+        bool addedCpu = false;
+        bool addedGpu = false;
         for (const auto& kv : senSnap) {
-            SimpleJson::Value s = SimpleJson::Value::Object();
-            s["id"] = static_cast<int>(kv.first);
+            int displayTemp = static_cast<int>(kv.second);
             std::string sname;
             if (fan_conf && fan_conf->sensors.count(kv.first)) {
                 sname = fan_conf->sensors[kv.first];
@@ -346,9 +375,59 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
                 }
             }
             if (sname.empty()) sname = "Sensor " + std::to_string(kv.first);
+
+            if (cpuSid != 0 && kv.first == cpuSid) {
+                addedCpu = true;
+                if (perf.cpuTempC > 0) {
+                    displayTemp = perf.cpuTempC;
+                    sname = (perf.cpuTempSource == "LHM") ? "CPU Package (LHM)"
+                          : (perf.cpuTempSource == "ESIF" || perf.cpuTempSource == "ACPI") ? ("CPU (" + perf.cpuTempSource + ")")
+                          : "CPU (BIOS / PECI)";
+                }
+            } else if (gpuSid != 0 && kv.first == gpuSid) {
+                addedGpu = true;
+                if (perf.gpuTempC > 0) {
+                    displayTemp = perf.gpuTempC;
+                    sname = (perf.gpuTempSource == "NVML") ? "GPU Core (NVML)"
+                          : (perf.gpuTempSource == "LHM") ? "GPU Core (LHM)"
+                          : "GPU (BIOS)";
+                }
+            }
+
+            if (displayTemp <= 0 || displayTemp >= 130) continue;
+
+            int maxVal = maxSnap.count(kv.first) ? static_cast<int>(maxSnap[kv.first]) : displayTemp;
+            if (maxVal < displayTemp || maxVal >= 130) maxVal = displayTemp;
+
+            SimpleJson::Value s = SimpleJson::Value::Object();
+            s["id"] = static_cast<int>(kv.first);
             s["name"] = sname;
-            s["temp"] = static_cast<int>(kv.second);
-            s["maxTemp"] = maxSnap.count(kv.first) ? static_cast<int>(maxSnap[kv.first]) : static_cast<int>(kv.second);
+            s["temp"] = displayTemp;
+            s["maxTemp"] = maxVal;
+            sensors.push(s);
+        }
+        if (!addedCpu && perf.cpuTempC > 0) {
+            SimpleJson::Value s = SimpleJson::Value::Object();
+            s["id"] = static_cast<int>(MAKEWORD(0x01, 1));
+            s["name"] = perf.cpuTempSource.empty() ? "CPU" : ("CPU (" + perf.cpuTempSource + ")");
+            s["temp"] = perf.cpuTempC;
+            s["maxTemp"] = perf.cpuTempC;
+            sensors.push(s);
+        }
+        if (!addedGpu && perf.gpuTempC > 0) {
+            SimpleJson::Value s = SimpleJson::Value::Object();
+            s["id"] = static_cast<int>(MAKEWORD(0x06, 1));
+            s["name"] = perf.gpuTempSource.empty() ? "GPU Core" : ("GPU Core (" + perf.gpuTempSource + ")");
+            s["temp"] = perf.gpuTempC;
+            s["maxTemp"] = perf.gpuTempC;
+            sensors.push(s);
+        }
+        if (perf.diskTempC > 0) {
+            SimpleJson::Value s = SimpleJson::Value::Object();
+            s["id"] = static_cast<int>(MAKEWORD(0x00, 2));
+            s["name"] = perf.diskTempSource.empty() ? "NVMe / SSD" : ("NVMe / SSD (" + perf.diskTempSource + ")");
+            s["temp"] = perf.diskTempC;
+            s["maxTemp"] = perf.diskTempC;
             sensors.push(s);
         }
         fanData["sensors"] = sensors;
@@ -426,6 +505,7 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
     cpuJ["powerW"] = safeD(perf.cpuPowerW, -1.0);
     cpuJ["voltageV"] = safeD(perf.cpuVoltageV, -1.0);
     cpuJ["temp"] = perf.cpuTempC;
+    cpuJ["tempSource"] = perf.cpuTempSource;
     cpuJ["fanRpm"] = perf.cpuFanRpm;
     cpuJ["boostAc"] = static_cast<int>(acBoost);
     cpuJ["boostDc"] = static_cast<int>(dcBoost);
@@ -442,6 +522,7 @@ void CockpitBridge::RefreshTelemetryCache(bool scanBatteries) {
     gpuJ["source"] = perf.gpuSource;
     gpuJ["util"] = perf.gpuUtilPct;
     gpuJ["temp"] = perf.gpuTempC;
+    gpuJ["tempSource"] = perf.gpuTempSource;
     gpuJ["powerW"] = safeD(perf.gpuPowerW, -1.0);
     gpuJ["powerLimitW"] = safeD(perf.gpuPowerLimitW, -1.0);
     gpuJ["clockMhz"] = perf.gpuClockMhz;
@@ -701,6 +782,11 @@ std::string CockpitBridge::BuildFullStateJson() {
 
     SimpleJson::Value fanCurves = SimpleJson::Value::Array();
     if (fan_conf && fan_conf->lastProf) {
+        WORD cpuSid = mon ? mon->GetCpuSensorSid() : 0;
+        std::vector<SimpleJson::Value> activePrimary;
+        std::vector<SimpleJson::Value> activeFan0Other;
+        std::vector<SimpleJson::Value> activeOther;
+        std::vector<SimpleJson::Value> inactiveCurves;
         for (const auto& fkv : fan_conf->lastProf->fanControls) {
             for (const auto& skv : fkv.second) {
                 SimpleJson::Value fc = SimpleJson::Value::Object();
@@ -715,9 +801,21 @@ std::string CockpitBridge::BuildFullStateJson() {
                     pts.push(pto);
                 }
                 fc["points"] = pts;
-                fanCurves.push(fc);
+                if (skv.second.active && fkv.first == 0 && (cpuSid == 0 || skv.first == cpuSid)) {
+                    activePrimary.push_back(fc);
+                } else if (skv.second.active && fkv.first == 0) {
+                    activeFan0Other.push_back(fc);
+                } else if (skv.second.active) {
+                    activeOther.push_back(fc);
+                } else {
+                    inactiveCurves.push_back(fc);
+                }
             }
         }
+        for (const auto& fc : activePrimary) fanCurves.push(fc);
+        for (const auto& fc : activeFan0Other) fanCurves.push(fc);
+        for (const auto& fc : activeOther) fanCurves.push(fc);
+        for (const auto& fc : inactiveCurves) fanCurves.push(fc);
     }
     root["fanCurves"] = fanCurves;
 
@@ -741,10 +839,9 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
             g_introActive = false;
             g_introWaitReady = false;
             fxhl->softwareOverrideActive.store(false, std::memory_order_release);
-            fxhl->kbdIdleOff.store(false, std::memory_order_release);
-        } else if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->kbdIdleOff.store(false, std::memory_order_release);
-            NotifyKeyboardWake();
+            CancelKeyboardIdleFade(false);
+        } else if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(false);
         }
         fxhl->SetState(true);
         if (conf->lightsOn) {
@@ -756,9 +853,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if ((cmd == "toggleWaves" || cmd == "toggleSummer") && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         conf->wavesMode = msg.get("enabled").asBool(false) ? 1 : 0;
         if (msg.has("color")) {
@@ -784,9 +880,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "setWavesOptions" && conf) {
-        if (fxhl && fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl && (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading())) {
+            CancelKeyboardIdleFade(true);
         }
         if (msg.has("color")) {
             byte r = 0, g = 240, b = 255;
@@ -802,9 +897,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "setBrightness" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->kbdIdleOff.store(false, std::memory_order_release);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(false);
         }
         int val = msg.get("value").asInt(100);
         if (val < 0) val = 0;
@@ -817,9 +911,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "applyZoneColor" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         g_probeActive = false;
         WORD pid = static_cast<WORD>(msg.get("pid").asInt(0));
@@ -1138,9 +1231,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "probeLed" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         WORD pid = static_cast<WORD>(msg.get("pid").asInt(0));
         int lid = std::clamp(msg.get("lightId").asInt(0), 0, 255);
@@ -1156,9 +1248,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "endProbe" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->kbdIdleOff.store(false, std::memory_order_release);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(false);
         }
         g_probeActive = false;
         fxhl->softwareOverrideActive.store(false, std::memory_order_release);
@@ -1186,9 +1277,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "previewLowBatteryAlert" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         g_probeActive = false;
         g_introActive = false;
@@ -1256,9 +1346,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "emergencyWhite" && conf && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         g_probeActive = false;
         g_introActive = false;
@@ -1434,9 +1523,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "activateProfile" && conf && eve && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         unsigned id = static_cast<unsigned>(msg.get("id").asInt(0));
         profile* p = conf->FindProfile(id);
@@ -1466,9 +1554,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "applyGamePreset" && conf && eve && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         std::string presetName = msg.get("name").asString("Preset");
         std::string hex1 = msg.get("color").asString("#00f0ff");
@@ -1565,9 +1652,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "restorePreset" && conf && eve && fxhl) {
-        if (fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
-            NotifyKeyboardWake();
+        if (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading()) {
+            CancelKeyboardIdleFade(true);
         }
         profile* target = conf->FindProfile(g_prePresetProfileId);
         if (!target || target->id == 9999) {
@@ -1847,28 +1933,57 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
     }
 
     if (cmd == "setFanAuto" && mon && fan_conf) {
-        WORD sensorId = 0;
-        if (mon->acpi && !mon->acpi->sensors.empty()) {
-            sensorId = mon->acpi->sensors.front().sid;
-        } else if (!mon->senValues.empty()) {
-            sensorId = mon->senValues.begin()->first;
+        WORD cpuSid = mon->GetCpuSensorSid();
+        WORD gpuSid = mon->GetGpuSensorSid();
+        WORD fallbackSid = !mon->senValues.empty() ? mon->senValues.begin()->first : 0;
+        if (cpuSid == 0) {
+            cpuSid = (gpuSid != 0) ? gpuSid : fallbackSid;
         }
+        auto isValidBiosSid = [&](WORD sid) -> bool {
+            if (sid == 0) return false;
+            if (mon->acpi && !mon->acpi->sensors.empty()) {
+                for (const auto& s : mon->acpi->sensors) {
+                    if (s.sid == sid) return true;
+                }
+                return false;
+            }
+            return !mon->senValues.empty() && mon->senValues.count(sid) > 0;
+        };
         if (fan_conf->lastProf) {
             int fc = std::max<int>(1, static_cast<int>(mon->fansize));
             for (int fi = 0; fi < fc; ++fi) {
                 byte fId = static_cast<byte>(fi);
-                sen_block* activeBlk = nullptr;
-                for (auto& skv : fan_conf->lastProf->fanControls[fId]) {
+                WORD targetSid = (mon->acpi && fId < mon->acpi->fans.size() && mon->acpi->fans[fId].type == 6 && gpuSid != 0)
+                    ? gpuSid : cpuSid;
+                if (targetSid == 0) {
+                    targetSid = fallbackSid;
+                }
+                auto& fanMap = fan_conf->lastProf->fanControls[fId];
+                WORD chosenSid = 0;
+                std::vector<fan_point> orphanedPoints;
+                for (auto& skv : fanMap) {
                     if (!skv.second.points.empty()) {
-                        activeBlk = &skv.second;
-                        break;
+                        if (isValidBiosSid(skv.first)) {
+                            if (chosenSid == 0 || skv.first == targetSid) {
+                                chosenSid = skv.first;
+                            }
+                        } else if (orphanedPoints.empty()) {
+                            orphanedPoints = skv.second.points;
+                        }
                     }
                 }
-                if (!activeBlk) {
-                    activeBlk = &fan_conf->lastProf->fanControls[fId][sensorId];
-                    activeBlk->points = { {30, 0}, {50, 30}, {65, 55}, {80, 85}, {90, 100} };
+                if (chosenSid == 0) {
+                    chosenSid = targetSid;
+                    sen_block& blk = fanMap[chosenSid];
+                    if (blk.points.empty()) {
+                        blk.points = !orphanedPoints.empty()
+                            ? orphanedPoints
+                            : std::vector<fan_point>{ {30, 0}, {50, 30}, {65, 55}, {80, 85}, {90, 100} };
+                    }
                 }
-                activeBlk->active = true;
+                for (auto& skv : fanMap) {
+                    skv.second.active = (skv.first == chosenSid);
+                }
             }
         }
         mon->SetPowerMode(0);
@@ -1884,13 +1999,22 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
         bool active = msg.get("active").asBool(true);
         const auto& pts = msg.get("points").arrVal;
 
-        if (sensorId == 0 || (!mon->senValues.empty() && !mon->senValues.count(sensorId))) {
-            if (mon->acpi && !mon->acpi->sensors.empty()) {
-                sensorId = mon->acpi->sensors.front().sid;
-            } else if (!mon->senValues.empty()) {
-                sensorId = mon->senValues.begin()->first;
-            }
+        WORD cpuSid = mon->GetCpuSensorSid();
+        WORD gpuSid = mon->GetGpuSensorSid();
+        WORD fallbackSid = !mon->senValues.empty() ? mon->senValues.begin()->first : 0;
+        if (cpuSid == 0) {
+            cpuSid = (gpuSid != 0) ? gpuSid : fallbackSid;
         }
+        auto isValidBiosSid = [&](WORD sid) -> bool {
+            if (sid == 0) return false;
+            if (mon->acpi && !mon->acpi->sensors.empty()) {
+                for (const auto& s : mon->acpi->sensors) {
+                    if (s.sid == sid) return true;
+                }
+                return false;
+            }
+            return !mon->senValues.empty() && mon->senValues.count(sid) > 0;
+        };
 
         if (fan_conf->lastProf) {
             std::vector<byte> targetFans;
@@ -1904,12 +2028,20 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
             }
 
             for (byte fId : targetFans) {
+                WORD targetSid = (reqFanId < 0 || !isValidBiosSid(sensorId))
+                    ? ((mon->acpi && fId < mon->acpi->fans.size() && mon->acpi->fans[fId].type == 6 && gpuSid != 0)
+                        ? gpuSid
+                        : (isValidBiosSid(sensorId) ? sensorId : cpuSid))
+                    : sensorId;
+                if (targetSid == 0) {
+                    targetSid = fallbackSid;
+                }
                 for (auto& skv : fan_conf->lastProf->fanControls[fId]) {
-                    if (skv.first != sensorId) {
+                    if (skv.first != targetSid) {
                         skv.second.active = false;
                     }
                 }
-                sen_block& blk = fan_conf->lastProf->fanControls[fId][sensorId];
+                sen_block& blk = fan_conf->lastProf->fanControls[fId][targetSid];
                 blk.active = active;
                 blk.points.clear();
                 for (const auto& pt : pts) {
@@ -2005,9 +2137,8 @@ std::string CockpitBridge::HandleMessage(const std::string& jsonMessage) {
         }
         conf->Save();
         if (fxhl) {
-            if (!conf->autoKbdOff && fxhl->IsKeyboardIdleOff()) {
-                fxhl->SetKeyboardIdleOff(false);
-                NotifyKeyboardWake();
+            if (!conf->autoKbdOff && (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading())) {
+                CancelKeyboardIdleFade(false);
             }
             fxhl->SetState(true);
             fxhl->Refresh(true);
@@ -2151,9 +2282,8 @@ void CockpitBridge::TriggerStartupIntro(int styleOverride) {
         if (fxhl) fxhl->softwareOverrideActive.store(false, std::memory_order_release);
         return;
     }
-    if (fxhl && fxhl->IsKeyboardIdleOff()) {
-        fxhl->SetKeyboardIdleOff(false);
-        NotifyKeyboardWake();
+    if (fxhl && (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading())) {
+        CancelKeyboardIdleFade(true);
     }
     g_probeActive = false;
     if (fxhl) fxhl->softwareOverrideActive.store(true, std::memory_order_release);
@@ -2193,6 +2323,122 @@ void CockpitBridge::NotifyKeyboardWake() {
         g_lastSentRgb.clear();
     }
     g_forceFullSoftwareFrame = true;
+}
+
+void CockpitBridge::StartKeyboardIdleFadeOut(DWORD durationMs) {
+    if (!conf || !fxhl || !conf->lightsOn || !conf->stateOn) return;
+    if (!conf->activeProfile) {
+        fxhl->SetKeyboardIdleOff(true);
+        return;
+    }
+    if (g_kbdFade.mode == KbdFadeMode::FadingOut || g_kbdFade.mode == KbdFadeMode::Off) return;
+
+    double fromLvl = (g_kbdFade.mode == KbdFadeMode::FadingIn)
+        ? std::clamp(g_kbdFade.currentLevel, 0.05, 1.0)
+        : 1.0;
+    DWORD minDur = (std::min)<DWORD>(250UL, durationMs);
+    DWORD dur = std::clamp<DWORD>(
+        static_cast<DWORD>(std::lround(static_cast<double>(durationMs) * fromLvl)),
+        minDur, durationMs);
+
+    g_kbdFade.mode = KbdFadeMode::FadingOut;
+    g_kbdFade.startMs = GetTickCount64();
+    g_kbdFade.durationMs = dur;
+    g_kbdFade.startLevel = fromLvl;
+    g_kbdFade.currentLevel = fromLvl;
+    g_kbdFade.forceNextFrame = true;
+    g_kbdFade.lastLegacyStepMs = 0;
+    g_kbdFade.lastHwQuantStep.clear();
+    g_kbdFade.lastHwStepMs.clear();
+
+    fxhl->kbdIdleSleeping.store(true, std::memory_order_release);
+    fxhl->kbdIdleFading.store(true, std::memory_order_release);
+    CockpitBridge::StepAnimatedEffects();
+}
+
+void CockpitBridge::StartKeyboardIdleFadeIn(DWORD durationMs) {
+    if (!conf || !fxhl) {
+        g_kbdFade.mode = KbdFadeMode::Awake;
+        g_kbdFade.startLevel = 1.0;
+        g_kbdFade.currentLevel = 1.0;
+        g_kbdFade.forceNextFrame = false;
+        return;
+    }
+    if (!conf->lightsOn || !conf->stateOn || !conf->activeProfile) {
+        CancelKeyboardIdleFade(false);
+        return;
+    }
+
+    bool wasFullyOff = (g_kbdFade.mode == KbdFadeMode::Off) || fxhl->IsKeyboardIdleOff();
+    if (!wasFullyOff && g_kbdFade.mode != KbdFadeMode::FadingOut) {
+        fxhl->kbdIdleSleeping.store(false, std::memory_order_release);
+        return;
+    }
+
+    if (wasFullyOff) {
+        fxhl->PrepareKeyboardFadeIn();
+        NotifyKeyboardWake();
+        g_kbdFade.startLevel = 0.0;
+        g_kbdFade.currentLevel = 0.0;
+        g_kbdFade.durationMs = durationMs;
+    } else {
+        fxhl->kbdIdleSleeping.store(false, std::memory_order_release);
+        double cur = std::clamp(g_kbdFade.currentLevel, 0.0, 0.99);
+        g_kbdFade.startLevel = cur;
+        g_kbdFade.currentLevel = cur;
+        DWORD minDur = (std::min)<DWORD>(100UL, durationMs);
+        g_kbdFade.durationMs = std::clamp<DWORD>(
+            static_cast<DWORD>(std::lround(static_cast<double>(durationMs) * (1.0 - cur))),
+            minDur, durationMs);
+    }
+
+    g_kbdFade.mode = KbdFadeMode::FadingIn;
+    g_kbdFade.startMs = GetTickCount64();
+    g_kbdFade.forceNextFrame = true;
+    g_kbdFade.lastLegacyStepMs = 0;
+    g_kbdFade.lastHwQuantStep.clear();
+    g_kbdFade.lastHwStepMs.clear();
+    fxhl->kbdIdleFading.store(true, std::memory_order_release);
+    CockpitBridge::StepAnimatedEffects();
+}
+
+void CockpitBridge::CancelKeyboardIdleFade(bool restoreImmediately) {
+    KbdFadeMode prevMode = g_kbdFade.mode;
+    g_kbdFade.mode = KbdFadeMode::Awake;
+    g_kbdFade.startLevel = 1.0;
+    g_kbdFade.currentLevel = 1.0;
+    g_kbdFade.forceNextFrame = false;
+    g_kbdFade.lastLegacyStepMs = 0;
+    g_kbdFade.lastHwQuantStep.clear();
+    g_kbdFade.lastHwStepMs.clear();
+    if (!fxhl) return;
+
+    bool wasOff = fxhl->IsKeyboardIdleOff();
+    bool wasFading = fxhl->IsKeyboardIdleFading() || prevMode == KbdFadeMode::FadingOut || prevMode == KbdFadeMode::FadingIn;
+    fxhl->kbdIdleFading.store(false, std::memory_order_release);
+    fxhl->kbdIdleSleeping.store(false, std::memory_order_release);
+
+    if (restoreImmediately) {
+        if (wasOff) {
+            fxhl->SetKeyboardIdleOff(false);
+            NotifyKeyboardWake();
+        } else if (wasFading && conf && conf->lightsOn && conf->stateOn) {
+            for (auto& dev : conf->afx_dev.fxdevs) {
+                if (!dev.present || !dev.dev) continue;
+                if (FXHelper::IsKeyboardDevice(dev) && UsesHwBrightnessFade(dev)) {
+                    LightQueryElement brEl{ 0, 2, 2 };
+                    fxhl->QueryCommand(dev.pid, brEl);
+                }
+            }
+            NotifyKeyboardWake();
+            fxhl->RefreshKeyboardOnly(false);
+        }
+    } else {
+        fxhl->kbdIdleOff.store(false, std::memory_order_release);
+        if (wasOff || wasFading) {
+            NotifyKeyboardWake();
+        }
+    }
 }
 
 void CockpitBridge::NotifyKeyPress(unsigned long vkCode) {
@@ -2358,14 +2604,26 @@ static int SampleAlienheadPixel(int col, int row) {
 
 void CockpitBridge::StepAnimatedEffects() {
     if (!conf || !fxhl || !conf->lightsOn || !conf->stateOn || !conf->activeProfile) {
-        if (fxhl) fxhl->softwareOverrideActive.store(false, std::memory_order_release);
+        if (fxhl) {
+            fxhl->softwareOverrideActive.store(false, std::memory_order_release);
+            fxhl->kbdIdleFading.store(false, std::memory_order_release);
+            fxhl->kbdIdleSleeping.store(false, std::memory_order_release);
+        }
         g_introActive = false;
         g_introWaitReady = false;
+        g_kbdFade.mode = KbdFadeMode::Awake;
+        g_kbdFade.startLevel = 1.0;
+        g_kbdFade.currentLevel = 1.0;
+        g_kbdFade.forceNextFrame = false;
+        g_kbdFade.lastLegacyStepMs = 0;
+        g_kbdFade.lastHwQuantStep.clear();
+        g_kbdFade.lastHwStepMs.clear();
         return;
     }
     if (g_probeActive) return;
 
     const bool kbdIdleOff = fxhl->IsKeyboardIdleOff();
+    const bool kbdIdleSuppress = kbdIdleOff || (g_kbdFade.mode == KbdFadeMode::FadingOut);
 
     auto sameFrame = [](const AlienFX_SDK::Afx_action& a, const AlienFX_SDK::Afx_action& b) -> bool {
         return a.r == b.r && a.g == b.g && a.b == b.b;
@@ -2530,6 +2788,36 @@ void CockpitBridge::StepAnimatedEffects() {
         fadeT = 1.0 - (inv * inv * inv);
     }
 
+    bool kbdFadeActive = (g_kbdFade.mode == KbdFadeMode::FadingOut || g_kbdFade.mode == KbdFadeMode::FadingIn);
+    bool kbdFadeOutFinishing = false;
+    bool kbdFadeInFinishing = false;
+    double kbdFadeLevel = (g_kbdFade.mode == KbdFadeMode::Off || kbdIdleOff) ? 0.0 : 1.0;
+    if (g_kbdFade.mode == KbdFadeMode::FadingOut) {
+        ULONGLONG fElapsed = (nowMs >= g_kbdFade.startMs) ? (nowMs - g_kbdFade.startMs) : 0;
+        double u = (g_kbdFade.durationMs > 0)
+            ? std::clamp(static_cast<double>(fElapsed) / static_cast<double>(g_kbdFade.durationMs), 0.0, 1.0)
+            : 1.0;
+        double eased = 0.5 * (1.0 + std::cos(u * 3.141592653589793));
+        kbdFadeLevel = (u >= 1.0) ? 0.0 : (g_kbdFade.startLevel * eased);
+        g_kbdFade.currentLevel = kbdFadeLevel;
+        kbdFadeOutFinishing = (u >= 1.0);
+    } else if (g_kbdFade.mode == KbdFadeMode::FadingIn) {
+        ULONGLONG fElapsed = (nowMs >= g_kbdFade.startMs) ? (nowMs - g_kbdFade.startMs) : 0;
+        double u = (g_kbdFade.durationMs > 0)
+            ? std::clamp(static_cast<double>(fElapsed) / static_cast<double>(g_kbdFade.durationMs), 0.0, 1.0)
+            : 1.0;
+        double inv = 1.0 - u;
+        double eased = 1.0 - (inv * inv * inv);
+        kbdFadeLevel = (u >= 1.0) ? 1.0 : (g_kbdFade.startLevel + (1.0 - g_kbdFade.startLevel) * eased);
+        g_kbdFade.currentLevel = kbdFadeLevel;
+        kbdFadeInFinishing = (u >= 1.0);
+    }
+    const bool kbdFadeFinalFrame = kbdFadeOutFinishing || kbdFadeInFinishing;
+    const double kbdRgbScale = (kbdFadeLevel <= 0.0) ? 0.0
+        : (kbdFadeLevel >= 1.0 ? 1.0
+        : (conf->gammaCorrection ? kbdFadeLevel : std::pow(kbdFadeLevel, 1.65)));
+    const bool hasDedicatedKbd = fxhl->HasDedicatedKeyboardDevice();
+
     // Snapshot active water drops outside lock so global Waves Mode stays zero-contention
     static bool s_lowBattActive = false;
     static bool s_lowBattIsPreview = false;
@@ -2554,7 +2842,7 @@ void CockpitBridge::StepAnimatedEffects() {
                 s_lowBattCondition = (sps.ACLineStatus == 0 && sps.BatteryLifePercent < 30 && sps.BatteryLifePercent != 255);
             }
         }
-        if (!kbdIdleOff && s_lowBattCondition && !s_lowBattActive &&
+        if (!kbdIdleSuppress && s_lowBattCondition && !s_lowBattActive &&
             (s_lastLowBattTriggerMs == 0 || (nowMs - s_lastLowBattTriggerMs) >= 300000)) {
             s_lowBattIsPreview = false;
             s_lowBattActive = true;
@@ -2572,7 +2860,7 @@ void CockpitBridge::StepAnimatedEffects() {
         s_lowBattCondition = false;
     }
 
-    if (s_lowBattActive && !s_lowBattIsPreview && kbdIdleOff) {
+    if (s_lowBattActive && !s_lowBattIsPreview && kbdIdleSuppress) {
         s_lowBattActive = false;
         fxhl->softwareOverrideActive.store(false, std::memory_order_release);
     }
@@ -2701,7 +2989,38 @@ void CockpitBridge::StepAnimatedEffects() {
 
     bool anyUpdated = false;
     bool anyDevSkipped = false;
+    bool kbdDevSkipped = false;
     bool finalSettleFrame = (isFading && fadeT >= 1.0) || settleWaves;
+    bool allowLegacyKbdStep = !g_kbdFade.lastLegacyStepMs || (nowMs - g_kbdFade.lastLegacyStepMs) >= 65 ||
+                              kbdFadeFinalFrame || g_kbdFade.forceNextFrame;
+    bool legacyKbdSent = false;
+
+    if (kbdFadeActive) {
+        int baseBr = conf->stateDimmed ? static_cast<int>(conf->dimmingPower) : static_cast<int>(conf->fullPower);
+        int rawBr = std::clamp(static_cast<int>(std::lround(static_cast<double>(baseBr) * kbdFadeLevel)), 0, 255);
+        for (const auto& dev : conf->afx_dev.fxdevs) {
+            if (!dev.present || !dev.dev) continue;
+            if (!FXHelper::IsKeyboardDevice(dev) || !UsesHwBrightnessFade(dev)) continue;
+            int scaleMax = (dev.dev->version == AlienFX_SDK::API_V8) ? 10
+                         : ((dev.dev->version == AlienFX_SDK::API_ACPI) ? 15 : 255);
+            int quant = (dev.dev->version == AlienFX_SDK::API_ACPI)
+                ? ((rawBr * 15) / 255)
+                : ((((rawBr * static_cast<int>(dev.brightness)) / 255) * scaleMax) / 255);
+            bool sendHw = kbdFadeFinalFrame || !g_kbdFade.lastHwQuantStep.count(dev.pid) ||
+                (g_kbdFade.lastHwQuantStep[dev.pid] != quant && (nowMs - g_kbdFade.lastHwStepMs[dev.pid]) >= 45);
+            if (sendHw) {
+                g_kbdFade.lastHwQuantStep[dev.pid] = quant;
+                g_kbdFade.lastHwStepMs[dev.pid] = nowMs;
+                LightQueryElement brEl{};
+                brEl.light = 0;
+                brEl.command = 2;
+                brEl.actsize = 3;
+                brEl.actions[0].r = static_cast<byte>(rawBr);
+                fxhl->QueryCommand(dev.pid, brEl);
+            }
+        }
+    }
+
     std::unordered_map<WORD, bool> devBusy;
     std::unordered_set<DWORD> updatedLights;
 
@@ -2710,7 +3029,7 @@ void CockpitBridge::StepAnimatedEffects() {
         if (ls.color.empty()) continue;
         byte effType = ls.color[0].type;
         bool isStaticLs = (effType == AlienFX_SDK::AlienFX_A_Color);
-        if (isStaticLs && !isFading && !needWavePass) continue;
+        if (isStaticLs && !isFading && !needWavePass && !kbdFadeActive) continue;
 
         AlienFX_SDK::Afx_group* grp = conf->afx_dev.GetGroupById(ls.group);
         if (!grp || grp->lights.empty()) continue;
@@ -2727,31 +3046,37 @@ void CockpitBridge::StepAnimatedEffects() {
         for (const auto& gl : grp->lights) {
             AlienFX_SDK::Afx_device* dev = conf->afx_dev.GetDeviceById(gl.did);
             if (!dev || !dev->present || !dev->dev) continue;
-            if (kbdIdleOff) {
-                if (FXHelper::IsKeyboardDevice(*dev)) {
-                    continue;
-                }
-                if (!fxhl->HasDedicatedKeyboardDevice()) {
-                    auto* lmap = conf->afx_dev.GetMappingByDev(dev, gl.lid);
-                    if (lmap && FXHelper::IsKeyboardLightName(lmap->name)) {
-                        continue;
-                    }
+            bool isKbdLight = FXHelper::IsKeyboardDevice(*dev);
+            if (!isKbdLight && !hasDedicatedKbd) {
+                auto* lmap = conf->afx_dev.GetMappingByDev(dev, gl.lid);
+                if (lmap && FXHelper::IsKeyboardLightName(lmap->name)) {
+                    isKbdLight = true;
                 }
             }
-            bool isV4 = (dev->dev->version == AlienFX_SDK::API_V4);
-            if (!isV4 &&
-                dev->dev->version != AlienFX_SDK::API_V5 &&
-                dev->dev->version != AlienFX_SDK::API_ACPI) {
+            if (kbdIdleOff && isKbdLight) {
                 continue;
             }
-            if (isV4) {
+            if (kbdFadeActive && isKbdLight && UsesHwBrightnessFade(*dev)) {
+                continue;
+            }
+            bool isV4 = (dev->dev->version == AlienFX_SDK::API_V4);
+            bool isSwKbd = (dev->dev->version == AlienFX_SDK::API_V5 || dev->dev->version == AlienFX_SDK::API_ACPI);
+            bool isLegacyKbdFade = kbdFadeActive && isKbdLight && !isSwKbd;
+            if (!isV4 && !isSwKbd && !isLegacyKbdFade) {
+                continue;
+            }
+            if (isLegacyKbdFade) {
+                if (!allowLegacyKbdStep) {
+                    continue;
+                }
+            } else if (isV4) {
                 if (isStaticLs) {
                     continue;
                 }
                 if (!allowV4Frame && !finalSettleFrame && !g_forceFullSoftwareFrame) {
                     continue;
                 }
-            } else if (isStaticLs && !isFading && !needWavePass) {
+            } else if (isStaticLs && !isFading && !needWavePass && !(kbdFadeActive && isKbdLight)) {
                 continue;
             }
             // Never drive hardware Power Button indicator in software loop
@@ -2770,13 +3095,15 @@ void CockpitBridge::StepAnimatedEffects() {
                 if ((qSize > 0 || pending > 0) && hEvt) {
                     SetEvent(hEvt);
                 }
-                bool skipDev = isV4
-                    ? ((!finalSettleFrame && pending >= 1) || (qSize > 64))
-                    : ((!finalSettleFrame && pending >= 2) || (qSize > 250));
+                bool forceThisDev = finalSettleFrame || (kbdFadeFinalFrame && isKbdLight);
+                bool skipDev = (isV4 || isLegacyKbdFade)
+                    ? ((!forceThisDev && pending >= 1) || (qSize > 64))
+                    : ((!forceThisDev && pending >= 2) || (qSize > 250));
                 if (skipDev) anyDevSkipped = true;
                 busyIt = devBusy.emplace(dev->pid, skipDev).first;
             }
             if (busyIt->second) {
+                if (kbdFadeActive && isKbdLight) kbdDevSkipped = true;
                 continue;
             }
 
@@ -2791,7 +3118,10 @@ void CockpitBridge::StepAnimatedEffects() {
             AlienFX_SDK::Afx_action frame{};
             frame.type = AlienFX_SDK::AlienFX_A_Color;
 
-            if (effType == EFFECT_REAR_SCANNER) {
+            if (isLegacyKbdFade) {
+                frame = c1;
+                frame.type = AlienFX_SDK::AlienFX_A_Color;
+            } else if (effType == EFFECT_REAR_SCANNER) {
                 double scanCycles = 0.14 + std::pow(tNorm, 1.35) * 0.95;
                 double scanAngle = rearElapsedSec * scanCycles * 6.283185307179586;
                 double scanPos = 15.0 * (1.0 - std::cos(scanAngle));
@@ -2879,42 +3209,56 @@ void CockpitBridge::StepAnimatedEffects() {
                 frame.type = AlienFX_SDK::AlienFX_A_Color;
             }
 
-            if (hasDrops && !isV4) {
+            if (!isLegacyKbdFade && hasDrops && !isV4) {
                 double we = computeWaveEnergy(nx, ny, 0.5);
                 if (we > 0.002) {
                     frame = LerpColor(frame, waveCrest, we);
                 }
             }
 
-            if (!isV4 && isFading && fadeT < 1.0) {
+            if (!isLegacyKbdFade && !isV4 && isFading && fadeT < 1.0) {
                 auto pIt = g_crossfade.prevColors.find(gl.lgh);
                 AlienFX_SDK::Afx_action prev = (pIt != g_crossfade.prevColors.end()) ? pIt->second : AlienFX_SDK::Afx_action{ 0 };
                 frame = LerpColor(prev, frame, fadeT);
             }
 
+            if (kbdFadeActive && isKbdLight) {
+                frame.r = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.r * kbdRgbScale)), 0, 255));
+                frame.g = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.g * kbdRgbScale)), 0, 255));
+                frame.b = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.b * kbdRgbScale)), 0, 255));
+            }
+
             updatedLights.insert(gl.lgh);
             auto lastIt = g_lastSentRgb.find(gl.lgh);
-            if (finalSettleFrame || g_forceFullSoftwareFrame || lastIt == g_lastSentRgb.end() || !sameFrame(lastIt->second, frame)) {
+            if (finalSettleFrame || g_forceFullSoftwareFrame ||
+                (kbdFadeActive && isKbdLight && (kbdFadeFinalFrame || g_kbdFade.forceNextFrame)) ||
+                lastIt == g_lastSentRgb.end() || !sameFrame(lastIt->second, frame)) {
                 g_lastSentRgb[gl.lgh] = frame;
                 std::vector<AlienFX_SDK::Afx_action> acts{ frame };
                 fxhl->SetLight(gl.lgh, &acts);
                 anyUpdated = true;
                 if (isV4) v4FrameSent = true;
+                if (isLegacyKbdFade) legacyKbdSent = true;
             }
         }
     }
     conf->modifyProfile.unlockRead();
 
     if (v4FrameSent) s_lastV4FrameMs = nowMs;
+    if (legacyKbdSent) g_kbdFade.lastLegacyStepMs = nowMs;
 
-    if (needWavePass || isFading) {
+    if (needWavePass || isFading || kbdFadeActive) {
         for (const auto& dev : conf->afx_dev.fxdevs) {
             if (!dev.present || !dev.dev) continue;
-            if (kbdIdleOff && FXHelper::IsKeyboardDevice(dev)) {
+            bool devIsKbd = FXHelper::IsKeyboardDevice(dev);
+            if (kbdIdleOff && devIsKbd) {
                 continue;
             }
             if (dev.dev->version != AlienFX_SDK::API_V5 &&
                 dev.dev->version != AlienFX_SDK::API_ACPI) {
+                continue;
+            }
+            if (!needWavePass && !isFading && (!kbdFadeActive || !devIsKbd || UsesHwBrightnessFade(dev))) {
                 continue;
             }
             auto busyIt = devBusy.find(dev.pid);
@@ -2926,11 +3270,15 @@ void CockpitBridge::StepAnimatedEffects() {
                 HANDLE hEvt = (qIt != fxhl->devLightQuery.end()) ? qIt->second.haveNewElement : nullptr;
                 fxhl->modifyQuery.unlockRead();
                 if ((qSize > 0 || pending > 0) && hEvt) SetEvent(hEvt);
-                bool skipDev = (!finalSettleFrame && pending >= 2) || (qSize > 250);
+                bool forceThisDev = finalSettleFrame || (kbdFadeFinalFrame && devIsKbd);
+                bool skipDev = (!forceThisDev && pending >= 2) || (qSize > 250);
                 if (skipDev) anyDevSkipped = true;
                 busyIt = devBusy.emplace(dev.pid, skipDev).first;
             }
-            if (busyIt->second) continue;
+            if (busyIt->second) {
+                if (kbdFadeActive && devIsKbd) kbdDevSkipped = true;
+                continue;
+            }
 
             for (const auto& l : dev.lights) {
                 if (l.flags & ALIENFX_FLAG_POWER) continue;
@@ -2952,8 +3300,15 @@ void CockpitBridge::StepAnimatedEffects() {
                     AlienFX_SDK::Afx_action prev = (pIt != g_crossfade.prevColors.end()) ? pIt->second : AlienFX_SDK::Afx_action{ 0 };
                     frame = LerpColor(prev, frame, fadeT);
                 }
+                if (kbdFadeActive && devIsKbd) {
+                    frame.r = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.r * kbdRgbScale)), 0, 255));
+                    frame.g = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.g * kbdRgbScale)), 0, 255));
+                    frame.b = static_cast<byte>(std::clamp(static_cast<int>(std::lround(frame.b * kbdRgbScale)), 0, 255));
+                }
                 auto lastIt = g_lastSentRgb.find(lgh);
-                if (finalSettleFrame || g_forceFullSoftwareFrame || lastIt == g_lastSentRgb.end() || !sameFrame(lastIt->second, frame)) {
+                if (finalSettleFrame || g_forceFullSoftwareFrame ||
+                    (kbdFadeActive && devIsKbd && (kbdFadeFinalFrame || g_kbdFade.forceNextFrame)) ||
+                    lastIt == g_lastSentRgb.end() || !sameFrame(lastIt->second, frame)) {
                     g_lastSentRgb[lgh] = frame;
                     std::vector<AlienFX_SDK::Afx_action> acts{ frame };
                     fxhl->SetLight(lgh, &acts);
@@ -2970,8 +3325,29 @@ void CockpitBridge::StepAnimatedEffects() {
     if (!anyDevSkipped && g_forceFullSoftwareFrame) {
         g_forceFullSoftwareFrame = false;
     }
+    if (!kbdDevSkipped && kbdFadeActive) {
+        g_kbdFade.forceNextFrame = false;
+    }
     if (isFading && fadeT >= 1.0) {
         g_crossfade.active = false;
         g_crossfade.prevColors.clear();
+    }
+    if (kbdFadeOutFinishing && !kbdDevSkipped) {
+        g_kbdFade.mode = KbdFadeMode::Off;
+        g_kbdFade.currentLevel = 0.0;
+        g_kbdFade.lastLegacyStepMs = 0;
+        g_kbdFade.lastHwQuantStep.clear();
+        g_kbdFade.lastHwStepMs.clear();
+        fxhl->kbdIdleFading.store(false, std::memory_order_release);
+        fxhl->SetKeyboardIdleOff(true);
+    } else if (kbdFadeInFinishing && !kbdDevSkipped) {
+        g_kbdFade.mode = KbdFadeMode::Awake;
+        g_kbdFade.currentLevel = 1.0;
+        g_kbdFade.lastLegacyStepMs = 0;
+        g_kbdFade.lastHwQuantStep.clear();
+        g_kbdFade.lastHwStepMs.clear();
+        fxhl->kbdIdleFading.store(false, std::memory_order_release);
+        fxhl->kbdIdleSleeping.store(false, std::memory_order_release);
+        fxhl->RefreshKeyboardOnly(true);
     }
 }

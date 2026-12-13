@@ -18,5 +18,8 @@ public:
     static void TriggerStartupIntro(int styleOverride = -1);
     static void NotifyKeyPress(unsigned long vkCode);
     static void NotifyKeyboardWake();
+    static void StartKeyboardIdleFadeOut(DWORD durationMs = 1200);
+    static void StartKeyboardIdleFadeIn(DWORD durationMs = 350);
+    static void CancelKeyboardIdleFade(bool restoreImmediately);
     static bool IsWavesModeActive();
 };

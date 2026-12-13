@@ -1,4 +1,5 @@
 #include "ThreadHelper.h"
+#include <objbase.h>
 
 DWORD WINAPI ThreadFunc(LPVOID lpParam);
 
@@ -37,10 +38,14 @@ void ThreadHelper::Start()
 }
 
 DWORD WINAPI ThreadFunc(LPVOID lpParam) {
+	HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 	ThreadHelper* src = (ThreadHelper*)lpParam;
 	do {
 		src->func(src->param);
 	} while (WaitForSingleObject(src->tEvent, src->delay) == WAIT_TIMEOUT);
+	if (hrCom == S_OK || hrCom == S_FALSE) {
+		CoUninitialize();
+	}
 	return 0;
 }
 

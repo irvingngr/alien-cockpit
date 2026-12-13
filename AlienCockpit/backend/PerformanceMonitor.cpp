@@ -8,10 +8,14 @@
 #include <powrprof.h>
 #include <dxgi.h>
 #include <wbemidl.h>
+#include <winioctl.h>
 #include <algorithm>
 #include <cmath>
 #include <cctype>
+#include <cstddef>
 #include <cstring>
+#include <cwchar>
+#include <deque>
 #include <mutex>
 
 #pragma comment(lib, "pdh.lib")
@@ -107,7 +111,24 @@ struct PerfMonitorState {
     bool pdhPrimed = false;
 
     IWbemServices* lhmSvc = nullptr;
+    IWbemServices* cimSvc = nullptr;
+    IWbemServices* wmiSvc = nullptr;
+    IWbemServices* storageSvc = nullptr;
     ULONGLONG lastLhmProbeMs = 0;
+    ULONGLONG lastCimProbeMs = 0;
+    ULONGLONG lastWmiProbeMs = 0;
+    ULONGLONG lastStorageProbeMs = 0;
+
+    ULONGLONG lastDiskPollMs = 0;
+    ULONGLONG lastDiskWmiMs = 0;
+    int cachedDiskTempC = -1;
+    std::string cachedDiskSource;
+    std::vector<int> activeDriveIndices;
+
+    std::deque<double> cpuTempWindow;
+    std::deque<double> gpuTempWindow;
+    std::string prevCpuSource;
+    std::string prevGpuSource;
 };
 
 static PerfMonitorState g_perf;
@@ -124,6 +145,15 @@ static std::string TrimCopy(const std::string& s) {
     if (a == std::string::npos) return "";
     size_t b = s.find_last_not_of(" \t\r\n");
     return s.substr(a, b - a + 1);
+}
+
+static std::string BstrToUtf8(BSTR b) {
+    if (!b || b[0] == L'\0') return "";
+    int len = WideCharToMultiByte(CP_UTF8, 0, b, -1, nullptr, 0, nullptr, nullptr);
+    if (len <= 1) return "";
+    std::string out(static_cast<size_t>(len - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, b, -1, out.data(), len - 1, nullptr, nullptr);
+    return out;
 }
 
 struct ScopedBstr {
@@ -383,15 +413,207 @@ static double ReadPdhMaxArray(PDH_HCOUNTER counter, bool sumByGpuEngine) {
     return best;
 }
 
-static void TrySampleLibreHardwareMonitor(double& cpuPowerW, double& cpuVoltV) {
+static bool IsNonActualTemperatureSensor(const std::string& lowName) {
+    return lowName.find("distance") != std::string::npos ||
+           lowName.find("tjmax") != std::string::npos ||
+           lowName.find("warning") != std::string::npos ||
+           lowName.find("critical") != std::string::npos ||
+           lowName.find("limit") != std::string::npos ||
+           lowName.find("alarm") != std::string::npos ||
+           lowName.find("target") != std::string::npos ||
+           lowName.find("offset") != std::string::npos ||
+           lowName.find("resolution") != std::string::npos;
+}
+
+static bool VariantToDouble(const VARIANT& v, double& out) {
+    switch (v.vt) {
+    case VT_R4: out = static_cast<double>(v.fltVal); return std::isfinite(out);
+    case VT_R8: out = v.dblVal; return std::isfinite(out);
+    case VT_I4: out = static_cast<double>(v.lVal); return true;
+    case VT_UI4: out = static_cast<double>(v.ulVal); return true;
+    case VT_I2: out = static_cast<double>(v.iVal); return true;
+    case VT_UI2: out = static_cast<double>(v.uiVal); return true;
+    case VT_I1: out = static_cast<double>(v.cVal); return true;
+    case VT_UI1: out = static_cast<double>(v.bVal); return true;
+    case VT_I8: out = static_cast<double>(v.llVal); return true;
+    case VT_UI8: out = static_cast<double>(v.ullVal); return true;
+    case VT_BSTR:
+        if (v.bstrVal && v.bstrVal[0] != L'\0') {
+            wchar_t* endPtr = nullptr;
+            double val = std::wcstod(v.bstrVal, &endPtr);
+            if (endPtr != v.bstrVal && std::isfinite(val)) {
+                out = val;
+                return true;
+            }
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+static double NormalizeRawTempC(double raw) {
+    if (!std::isfinite(raw)) return -1.0;
+    double c = raw;
+    if (raw > 2000.0 && raw < 4500.0) {
+        c = (raw / 10.0) - 273.15;
+    } else if (raw > 200.0 && raw < 450.0) {
+        c = raw - 273.15;
+    }
+    return (c >= 5.0 && c <= 125.0) ? c : -1.0;
+}
+
+static double SmoothMedian3(std::deque<double>& window, double sample) {
+    window.push_back(sample);
+    while (window.size() > 3) {
+        window.pop_front();
+    }
+    if (window.size() == 1) {
+        return sample;
+    }
+    if (window.size() == 2) {
+        double a = window[0];
+        double b = window[1];
+        return (b - a > 18.0) ? a : (a + b) * 0.5;
+    }
+    double arr[3] = { window[0], window[1], window[2] };
+    std::sort(arr, arr + 3);
+    return arr[1];
+}
+
+static double PickBestThermalZoneTemp(const std::vector<std::pair<std::string, double>>& candidates, int cpuLoadPct) {
+    if (candidates.empty()) return -1.0;
+
+    auto isNonCpuZone = [](const std::string& rawName) -> bool {
+        std::string n = ToLowerCopy(rawName);
+        return n.find("bat") != std::string::npos ||
+               n.find("chg") != std::string::npos ||
+               n.find("skn") != std::string::npos ||
+               n.find("skin") != std::string::npos ||
+               n.find("gfx") != std::string::npos ||
+               n.find("gpu") != std::string::npos ||
+               n.find("amb") != std::string::npos ||
+               n.find("pch") != std::string::npos ||
+               n.find("vrm") != std::string::npos ||
+               n.find("mem") != std::string::npos ||
+               n.find("dimm") != std::string::npos ||
+               n.find("ssd") != std::string::npos ||
+               n.find("nvme") != std::string::npos ||
+               n.find("wifi") != std::string::npos ||
+               n.find("wlan") != std::string::npos ||
+               n.find("wwan") != std::string::npos;
+    };
+
+    auto isTripPointSentinel = [](double t) -> bool {
+        return std::fabs(t - 27.85) <= 0.25 ||
+               std::fabs(t - 95.05) <= 0.25 ||
+               std::fabs(t - 100.05) <= 0.25 ||
+               std::fabs(t - 105.05) <= 0.25;
+    };
+
+    auto cpuZonePriority = [&](const std::string& rawName) -> int {
+        if (isNonCpuZone(rawName)) return -1;
+        std::string n = ToLowerCopy(rawName);
+        if (n.find("tcpu") != std::string::npos ||
+            n.find("cpu") != std::string::npos ||
+            n.find("pkg") != std::string::npos ||
+            n.find("dts") != std::string::npos ||
+            n.find("proc") != std::string::npos) {
+            return 3;
+        }
+        if (n.find("thrm") != std::string::npos ||
+            n.find("tz00") != std::string::npos ||
+            n.find("tz01") != std::string::npos ||
+            n.find("sen1") != std::string::npos) {
+            return 2;
+        }
+        return 1;
+    };
+
+    std::vector<std::pair<std::string, double>> filtered;
+    for (const auto& c : candidates) {
+        if (!isNonCpuZone(c.first)) filtered.push_back(c);
+    }
+    if (filtered.empty()) filtered = candidates;
+
+    std::vector<std::pair<std::string, double>> noSentinels;
+    for (const auto& c : filtered) {
+        if (!isTripPointSentinel(c.second)) noSentinels.push_back(c);
+    }
+    if (!noSentinels.empty()) filtered = std::move(noSentinels);
+
+    if (cpuLoadPct < 45) {
+        bool hasNormalBelow82 = false;
+        for (const auto& c : filtered) {
+            if (c.second < 82.0) { hasNormalBelow82 = true; break; }
+        }
+        if (hasNormalBelow82) {
+            std::vector<std::pair<std::string, double>> plausible;
+            for (const auto& c : filtered) {
+                if (c.second < 88.0) plausible.push_back(c);
+            }
+            if (!plausible.empty()) filtered = std::move(plausible);
+        }
+    }
+
+    std::vector<std::pair<std::string, double>> active;
+    for (const auto& c : filtered) {
+        if (c.second > 28.5) active.push_back(c);
+    }
+    const auto& pool = active.empty() ? filtered : active;
+
+    int maxPrio = -10;
+    for (const auto& c : pool) {
+        int p = cpuZonePriority(c.first);
+        if (p > maxPrio) maxPrio = p;
+    }
+    std::vector<double> vals;
+    for (const auto& c : pool) {
+        if (cpuZonePriority(c.first) == maxPrio) vals.push_back(c.second);
+    }
+    if (vals.empty()) return -1.0;
+    std::sort(vals.begin(), vals.end());
+    return vals[vals.size() / 2];
+}
+
+static IWbemServices* EnsureWmiNamespace(const wchar_t* nsPath, IWbemServices*& slot, ULONGLONG& lastProbeMs, ULONGLONG retryMs = 30000ULL) {
+    if (slot) return slot;
+    ULONGLONG now = GetTickCount64();
+    if (lastProbeMs != 0 && (now - lastProbeMs) < retryMs) return nullptr;
+    lastProbeMs = now;
+    IWbemLocator* locator = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, reinterpret_cast<void**>(&locator))) && locator) {
+        IWbemServices* svc = nullptr;
+        if (SUCCEEDED(locator->ConnectServer(ScopedBstr(nsPath), nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &svc)) && svc) {
+            CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+            slot = svc;
+        }
+        locator->Release();
+    }
+    return slot;
+}
+
+static void TrySampleLibreHardwareMonitor(
+    int cpuLoadPct,
+    double& cpuPowerW,
+    double& cpuVoltV,
+    double& outCpuTempC,
+    double& outGpuTempC,
+    double& outDiskTempC)
+{
     ULONGLONG now = GetTickCount64();
     if (!g_perf.lhmSvc) {
-        if (g_perf.lastLhmProbeMs != 0 && (now - g_perf.lastLhmProbeMs) < 30000) return;
+        if (g_perf.lastLhmProbeMs != 0 && (now - g_perf.lastLhmProbeMs) < 30000ULL) return;
         g_perf.lastLhmProbeMs = now;
         IWbemLocator* locator = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, reinterpret_cast<void**>(&locator))) && locator) {
             IWbemServices* svc = nullptr;
-            if (SUCCEEDED(locator->ConnectServer(ScopedBstr(L"ROOT\\LibreHardwareMonitor"), nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &svc)) && svc) {
+            if (FAILED(locator->ConnectServer(ScopedBstr(L"ROOT\\LibreHardwareMonitor"), nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &svc)) || !svc) {
+                svc = nullptr;
+                locator->ConnectServer(ScopedBstr(L"ROOT\\OpenHardwareMonitor"), nullptr, nullptr, nullptr, WBEM_FLAG_CONNECT_USE_MAX_WAIT, nullptr, nullptr, &svc);
+            }
+            if (svc) {
                 CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
                     RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
                 g_perf.lhmSvc = svc;
@@ -401,46 +623,336 @@ static void TrySampleLibreHardwareMonitor(double& cpuPowerW, double& cpuVoltV) {
     }
     if (!g_perf.lhmSvc) return;
 
+    std::map<std::string, std::string> hwTypeById;
+    {
+        IEnumWbemClassObject* hwEn = nullptr;
+        if (SUCCEEDED(g_perf.lhmSvc->ExecQuery(ScopedBstr(L"WQL"),
+            ScopedBstr(L"SELECT Identifier, HardwareType FROM Hardware"),
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &hwEn)) && hwEn) {
+            IWbemClassObject* hwObj = nullptr;
+            ULONG ret = 0;
+            while (hwEn->Next(500, 1, &hwObj, &ret) == S_OK && ret > 0 && hwObj) {
+                VARIANT vId{}, vHwType{};
+                VariantInit(&vId); VariantInit(&vHwType);
+                if (SUCCEEDED(hwObj->Get(L"Identifier", 0, &vId, nullptr, nullptr)) &&
+                    SUCCEEDED(hwObj->Get(L"HardwareType", 0, &vHwType, nullptr, nullptr)) &&
+                    vId.vt == VT_BSTR && vHwType.vt == VT_BSTR) {
+                    hwTypeById[ToLowerCopy(BstrToUtf8(vId.bstrVal))] = ToLowerCopy(BstrToUtf8(vHwType.bstrVal));
+                }
+                VariantClear(&vId); VariantClear(&vHwType);
+                hwObj->Release();
+            }
+            hwEn->Release();
+        }
+    }
+
     IEnumWbemClassObject* en = nullptr;
     if (FAILED(g_perf.lhmSvc->ExecQuery(ScopedBstr(L"WQL"),
-        ScopedBstr(L"SELECT Name, SensorType, Value FROM Sensor WHERE SensorType='Power' OR SensorType='Voltage'"),
+        ScopedBstr(L"SELECT Name, Parent, SensorType, Value FROM Sensor WHERE SensorType='Temperature' OR SensorType='Power' OR SensorType='Voltage'"),
         WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en)) || !en) {
         g_perf.lhmSvc->Release();
         g_perf.lhmSvc = nullptr;
         return;
     }
 
+    double packageOrTdieTemp = -1.0;
+    int packageOrTdieRank = -1;
+    double tctlOrMaxTemp = -1.0;
+    double coreAverageTemp = -1.0;
+    std::vector<double> perCoreTemps;
+
+    double bestGpuTemp = -1.0;
+    int bestGpuRank = -1;
+
+    double bestDiskTemp = -1.0;
+    int bestDiskRank = -1;
+
     IWbemClassObject* obj = nullptr;
     ULONG ret = 0;
     while (en->Next(500, 1, &obj, &ret) == S_OK && ret > 0 && obj) {
-        VARIANT vName{}, vType{}, vVal{};
-        VariantInit(&vName); VariantInit(&vType); VariantInit(&vVal);
+        VARIANT vName{}, vParent{}, vType{}, vVal{};
+        VariantInit(&vName); VariantInit(&vParent); VariantInit(&vType); VariantInit(&vVal);
+        double val = 0.0;
         if (SUCCEEDED(obj->Get(L"Name", 0, &vName, nullptr, nullptr)) &&
             SUCCEEDED(obj->Get(L"SensorType", 0, &vType, nullptr, nullptr)) &&
             SUCCEEDED(obj->Get(L"Value", 0, &vVal, nullptr, nullptr)) &&
-            vName.vt == VT_BSTR && vType.vt == VT_BSTR && (vVal.vt == VT_R4 || vVal.vt == VT_R8)) {
-            double val = (vVal.vt == VT_R4) ? static_cast<double>(vVal.fltVal) : vVal.dblVal;
-            int nlen = WideCharToMultiByte(CP_UTF8, 0, vName.bstrVal, -1, nullptr, 0, nullptr, nullptr);
-            std::string nm;
-            if (nlen > 1) {
-                nm.resize(nlen - 1);
-                WideCharToMultiByte(CP_UTF8, 0, vName.bstrVal, -1, nm.data(), nlen - 1, nullptr, nullptr);
-            }
+            vName.vt == VT_BSTR && vType.vt == VT_BSTR && VariantToDouble(vVal, val)) {
+            obj->Get(L"Parent", 0, &vParent, nullptr, nullptr);
+            std::string parentLow = (vParent.vt == VT_BSTR) ? ToLowerCopy(BstrToUtf8(vParent.bstrVal)) : "";
+            std::string hwType = hwTypeById.count(parentLow) ? hwTypeById[parentLow] : parentLow;
+            std::string nm = BstrToUtf8(vName.bstrVal);
             std::string low = ToLowerCopy(nm);
+
             if (_wcsicmp(vType.bstrVal, L"Power") == 0) {
-                if (low.find("cpu package") != std::string::npos || low == "package") {
-                    if (val >= 0.0 && val < 500.0) cpuPowerW = val;
+                if ((low.find("cpu package") != std::string::npos || low == "package") && val >= 0.0 && val < 500.0) {
+                    cpuPowerW = val;
                 }
             } else if (_wcsicmp(vType.bstrVal, L"Voltage") == 0) {
-                if (low.find("vcore") != std::string::npos || low.find("cpu core") != std::string::npos || low == "core (svi2 tfn)") {
-                    if (val > 0.2 && val < 2.2) cpuVoltV = val;
+                if ((low.find("vcore") != std::string::npos || low.find("cpu core") != std::string::npos || low == "core (svi2 tfn)") &&
+                    val > 0.2 && val < 2.2) {
+                    cpuVoltV = val;
+                }
+            } else if (_wcsicmp(vType.bstrVal, L"Temperature") == 0 &&
+                       !IsNonActualTemperatureSensor(low) && val > 5.0 && val < 125.0) {
+                bool isCpuHw = (hwType.find("cpu") != std::string::npos);
+                bool isGpuHw = (hwType.find("gpu") != std::string::npos);
+                bool isStorageHw = (hwType.find("storage") != std::string::npos ||
+                                    hwType.find("nvme") != std::string::npos ||
+                                    hwType.find("hdd") != std::string::npos);
+
+                if (isCpuHw) {
+                    if (low.find("package") != std::string::npos || low.find("tdie") != std::string::npos) {
+                        int rank = (low.find("cpu package") != std::string::npos || low.find("tctl/tdie") != std::string::npos) ? 2 : 1;
+                        if (rank > packageOrTdieRank) {
+                            packageOrTdieRank = rank;
+                            packageOrTdieTemp = val;
+                        }
+                    } else if (low.find("tctl") != std::string::npos || low.find("core max") != std::string::npos) {
+                        if (tctlOrMaxTemp < 0.0) tctlOrMaxTemp = val;
+                    } else if (low.find("core average") != std::string::npos ||
+                               low.find("ccds average") != std::string::npos ||
+                               low.find("weighted") != std::string::npos) {
+                        if (coreAverageTemp < 0.0) coreAverageTemp = val;
+                    } else {
+                        perCoreTemps.push_back(val);
+                    }
+                } else if (isGpuHw && val < 120.0) {
+                    bool isHotSpot = (low.find("hot spot") != std::string::npos);
+                    bool isMem = (low.find("memory") != std::string::npos);
+                    int rank = (low.find("gpu core") != std::string::npos ||
+                                (low.find("core") != std::string::npos && !isHotSpot)) ? 3
+                             : ((low.find("package") != std::string::npos || low.find("gpu") != std::string::npos) && !isHotSpot && !isMem) ? 2
+                             : 1;
+                    if (rank > bestGpuRank) {
+                        bestGpuRank = rank;
+                        bestGpuTemp = val;
+                    }
+                } else if (isStorageHw && val < 95.0) {
+                    int rank = (low.find("composite") != std::string::npos || low == "temperature") ? 3
+                             : (low.find("temperature 1") != std::string::npos || low.find("assembly") != std::string::npos) ? 2
+                             : 1;
+                    if (rank > bestDiskRank) {
+                        bestDiskRank = rank;
+                        bestDiskTemp = val;
+                    }
                 }
             }
         }
-        VariantClear(&vName); VariantClear(&vType); VariantClear(&vVal);
+        VariantClear(&vName); VariantClear(&vParent); VariantClear(&vType); VariantClear(&vVal);
         obj->Release();
     }
     en->Release();
+
+    double perCoreAvg = -1.0;
+    if (!perCoreTemps.empty()) {
+        double sum = 0.0;
+        for (double t : perCoreTemps) sum += t;
+        perCoreAvg = sum / static_cast<double>(perCoreTemps.size());
+    }
+    double coreAvg = (coreAverageTemp > 0.0) ? coreAverageTemp : (perCoreTemps.size() >= 2 ? perCoreAvg : -1.0);
+    double primaryTemp = (packageOrTdieTemp > 0.0) ? packageOrTdieTemp
+                       : (tctlOrMaxTemp > 0.0) ? tctlOrMaxTemp
+                       : (coreAvg > 0.0) ? coreAvg
+                       : perCoreAvg;
+
+    if (primaryTemp > 0.0 && coreAvg > 0.0 && (primaryTemp - coreAvg) >= 18.0 && cpuLoadPct < 40) {
+        primaryTemp = (coreAvg * 0.75) + (primaryTemp * 0.25);
+    }
+
+    if (primaryTemp > 0.0) outCpuTempC = primaryTemp;
+    if (bestGpuTemp > 0.0) outGpuTempC = bestGpuTemp;
+    if (bestDiskTemp > 0.0) outDiskTempC = bestDiskTemp;
+}
+
+static int SampleNativeDiskTempC(std::string& outSource) {
+    ULONGLONG now = GetTickCount64();
+    if (g_perf.lastDiskPollMs != 0 && (now - g_perf.lastDiskPollMs) < 3000ULL) {
+        outSource = g_perf.cachedDiskSource;
+        return g_perf.cachedDiskTempC;
+    }
+    g_perf.lastDiskPollMs = now;
+
+    if (g_perf.activeDriveIndices.empty()) {
+        g_perf.activeDriveIndices = { 0, 1, 2, 3 };
+    }
+
+    int bestTemp = -1;
+    std::vector<int> foundIndices;
+    for (int idx : g_perf.activeDriveIndices) {
+        wchar_t pathBuf[64]{};
+        swprintf_s(pathBuf, L"\\\\.\\PhysicalDrive%d", idx);
+        HANDLE h = CreateFileW(pathBuf, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) {
+            h = CreateFileW(pathBuf, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        }
+        if (h == INVALID_HANDLE_VALUE) {
+            h = CreateFileW(pathBuf, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        }
+        if (h == INVALID_HANDLE_VALUE) continue;
+
+        STORAGE_PROPERTY_QUERY q{};
+        q.PropertyId = StorageDeviceTemperatureProperty;
+        q.QueryType = PropertyStandardQuery;
+        BYTE buf[sizeof(STORAGE_TEMPERATURE_DATA_DESCRIPTOR) + sizeof(STORAGE_TEMPERATURE_INFO) * 4]{};
+        DWORD bytesRet = 0;
+        if (DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof(q), buf, sizeof(buf), &bytesRet, nullptr) &&
+            bytesRet >= sizeof(STORAGE_TEMPERATURE_DATA_DESCRIPTOR)) {
+            const auto* desc = reinterpret_cast<const STORAGE_TEMPERATURE_DATA_DESCRIPTOR*>(buf);
+            if (desc->InfoCount > 0) {
+                SHORT tc = desc->TemperatureInfo[0].Temperature;
+                if (tc > 5 && tc < 105) {
+                    foundIndices.push_back(idx);
+                    if (tc > bestTemp) bestTemp = static_cast<int>(tc);
+                }
+            }
+        }
+        CloseHandle(h);
+    }
+
+    if (!foundIndices.empty()) {
+        g_perf.activeDriveIndices = std::move(foundIndices);
+        g_perf.cachedDiskTempC = bestTemp;
+        g_perf.cachedDiskSource = "NVMe";
+        outSource = "NVMe";
+        return bestTemp;
+    }
+
+    if (g_perf.lastDiskWmiMs == 0 || (now - g_perf.lastDiskWmiMs) >= 10000ULL) {
+        g_perf.lastDiskWmiMs = now;
+        IWbemServices* storage = EnsureWmiNamespace(L"ROOT\\Microsoft\\Windows\\Storage", g_perf.storageSvc, g_perf.lastStorageProbeMs);
+        if (storage) {
+            IEnumWbemClassObject* en = nullptr;
+            if (SUCCEEDED(storage->ExecQuery(ScopedBstr(L"WQL"),
+                ScopedBstr(L"SELECT Temperature FROM MSFT_StorageReliabilityCounter"),
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en)) && en) {
+                IWbemClassObject* obj = nullptr;
+                ULONG ret = 0;
+                int wmiBest = -1;
+                while (en->Next(500, 1, &obj, &ret) == S_OK && ret > 0 && obj) {
+                    VARIANT vT{};
+                    VariantInit(&vT);
+                    double tv = 0.0;
+                    if (SUCCEEDED(obj->Get(L"Temperature", 0, &vT, nullptr, nullptr)) && VariantToDouble(vT, tv)) {
+                        int ti = static_cast<int>(std::lround(tv));
+                        if (ti > 5 && ti < 105 && ti > wmiBest) wmiBest = ti;
+                    }
+                    VariantClear(&vT);
+                    obj->Release();
+                }
+                en->Release();
+                if (wmiBest > 0) {
+                    g_perf.cachedDiskTempC = wmiBest;
+                    g_perf.cachedDiskSource = "Storage WMI";
+                }
+            } else {
+                g_perf.storageSvc->Release();
+                g_perf.storageSvc = nullptr;
+            }
+        }
+    }
+
+    outSource = g_perf.cachedDiskSource;
+    return g_perf.cachedDiskTempC;
+}
+
+static double TrySampleFallbackCpuTempC(int cpuLoadPct, std::string& outSource) {
+    // 1. Live ESIF DPTF WMI (ROOT\WMI -> EsifDeviceInformation)
+    if (IWbemServices* wmi = EnsureWmiNamespace(L"ROOT\\WMI", g_perf.wmiSvc, g_perf.lastWmiProbeMs)) {
+        IEnumWbemClassObject* en = nullptr;
+        if (SUCCEEDED(wmi->ExecQuery(ScopedBstr(L"WQL"),
+            ScopedBstr(L"SELECT InstanceName, Temperature FROM EsifDeviceInformation"),
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en)) && en) {
+            std::vector<std::pair<std::string, double>> cands;
+            IWbemClassObject* obj = nullptr;
+            ULONG ret = 0;
+            while (en->Next(400, 1, &obj, &ret) == S_OK && ret > 0 && obj) {
+                VARIANT vNm{}, vT{};
+                VariantInit(&vNm); VariantInit(&vT);
+                double raw = 0.0;
+                if (SUCCEEDED(obj->Get(L"Temperature", 0, &vT, nullptr, nullptr)) && VariantToDouble(vT, raw)) {
+                    double tc = NormalizeRawTempC(raw);
+                    if (tc >= 18.0 && tc <= 115.0) {
+                        obj->Get(L"InstanceName", 0, &vNm, nullptr, nullptr);
+                        cands.push_back({ (vNm.vt == VT_BSTR) ? BstrToUtf8(vNm.bstrVal) : "", tc });
+                    }
+                }
+                VariantClear(&vNm); VariantClear(&vT);
+                obj->Release();
+            }
+            en->Release();
+            double picked = PickBestThermalZoneTemp(cands, cpuLoadPct);
+            if (picked > 0.0) {
+                outSource = "ESIF";
+                return picked;
+            }
+        }
+
+        // 2. Live ACPI Thermal Zone via ROOT\WMI -> MSAcpi_ThermalZoneTemperature
+        IEnumWbemClassObject* acpiEn = nullptr;
+        if (SUCCEEDED(wmi->ExecQuery(ScopedBstr(L"WQL"),
+            ScopedBstr(L"SELECT InstanceName, CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"),
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &acpiEn)) && acpiEn) {
+            std::vector<std::pair<std::string, double>> cands;
+            IWbemClassObject* obj = nullptr;
+            ULONG ret = 0;
+            while (acpiEn->Next(400, 1, &obj, &ret) == S_OK && ret > 0 && obj) {
+                VARIANT vNm{}, vT{};
+                VariantInit(&vNm); VariantInit(&vT);
+                double raw = 0.0;
+                if (SUCCEEDED(obj->Get(L"CurrentTemperature", 0, &vT, nullptr, nullptr)) && VariantToDouble(vT, raw) && raw > 2000.0) {
+                    double tc = (raw / 10.0) - 273.15;
+                    if (tc >= 18.0 && tc <= 115.0) {
+                        obj->Get(L"InstanceName", 0, &vNm, nullptr, nullptr);
+                        cands.push_back({ (vNm.vt == VT_BSTR) ? BstrToUtf8(vNm.bstrVal) : "", tc });
+                    }
+                }
+                VariantClear(&vNm); VariantClear(&vT);
+                obj->Release();
+            }
+            acpiEn->Release();
+            double picked = PickBestThermalZoneTemp(cands, cpuLoadPct);
+            if (picked > 0.0) {
+                outSource = "ACPI";
+                return picked;
+            }
+        }
+    }
+
+    // 3. Windows ThermalZoneInformation WMI counters (ROOT\CIMV2)
+    if (IWbemServices* cim = EnsureWmiNamespace(L"ROOT\\CIMV2", g_perf.cimSvc, g_perf.lastCimProbeMs)) {
+        IEnumWbemClassObject* en = nullptr;
+        if (SUCCEEDED(cim->ExecQuery(ScopedBstr(L"WQL"),
+            ScopedBstr(L"SELECT Name, HighPrecisionTemperature, Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"),
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &en)) && en) {
+            std::vector<std::pair<std::string, double>> cands;
+            IWbemClassObject* obj = nullptr;
+            ULONG ret = 0;
+            while (en->Next(400, 1, &obj, &ret) == S_OK && ret > 0 && obj) {
+                VARIANT vNm{}, vHp{}, vT{};
+                VariantInit(&vNm); VariantInit(&vHp); VariantInit(&vT);
+                double tc = -1.0, v = 0.0;
+                if (SUCCEEDED(obj->Get(L"HighPrecisionTemperature", 0, &vHp, nullptr, nullptr)) && VariantToDouble(vHp, v) && v > 2000.0) {
+                    tc = (v / 10.0) - 273.15;
+                } else if (SUCCEEDED(obj->Get(L"Temperature", 0, &vT, nullptr, nullptr)) && VariantToDouble(vT, v) && v > 200.0) {
+                    tc = v - 273.15;
+                }
+                if (tc >= 18.0 && tc <= 115.0) {
+                    obj->Get(L"Name", 0, &vNm, nullptr, nullptr);
+                    cands.push_back({ (vNm.vt == VT_BSTR) ? BstrToUtf8(vNm.bstrVal) : "", tc });
+                }
+                VariantClear(&vNm); VariantClear(&vHp); VariantClear(&vT);
+                obj->Release();
+            }
+            en->Release();
+            double picked = PickBestThermalZoneTemp(cands, cpuLoadPct);
+            if (picked > 0.0) {
+                outSource = "ACPI";
+                return picked;
+            }
+        }
+    }
+
+    return -1.0;
 }
 
 static void EnsureInitialized() {
@@ -518,31 +1030,66 @@ PerformanceSnapshot PerformanceMonitor::Sample(
         }
     }
 
-    // Optional LibreHardwareMonitor enrichment for CPU Power (W) & Core Voltage (V)
-    if (out.cpuPowerW < 0.0 || out.cpuVoltageV < 0.0) {
-        TrySampleLibreHardwareMonitor(out.cpuPowerW, out.cpuVoltageV);
-    }
+    double lhmCpuTempC = -1.0, lhmGpuTempC = -1.0, lhmDiskTempC = -1.0;
+    TrySampleLibreHardwareMonitor(out.cpuUtilPct, out.cpuPowerW, out.cpuVoltageV,
+                                  lhmCpuTempC, lhmGpuTempC, lhmDiskTempC);
 
-    // 2. Map ACPI Sensors -> CPU / GPU / SSD Temps
+    // 2. Map AWCC BIOS Sensors by explicit sensor index/name (no arbitrary non-CPU fallback)
     std::map<WORD, std::string> nameMap;
     for (const auto& kv : sensorNames) nameMap[kv.first] = kv.second;
 
+    int biosCpuTempC = -1;
+    int biosGpuTempC = -1;
     for (const auto& kv : senSnap) {
         if (kv.second <= 0 || kv.second > 130) continue;
         BYTE sType = HIBYTE(kv.first);
+        BYTE sIdx = LOBYTE(kv.first);
         std::string low = ToLowerCopy(nameMap.count(kv.first) ? nameMap[kv.first] : "");
-        if (out.cpuTempC < 0 && (low.find("cpu") != std::string::npos)) {
-            out.cpuTempC = kv.second;
-        } else if (out.gpuTempC < 0 && (low.find("gpu") != std::string::npos)) {
-            out.gpuTempC = kv.second;
-        } else if (out.diskTempC < 0 && (sType == 2 || low.find("ssd") != std::string::npos || low.find("disk") != std::string::npos)) {
-            out.diskTempC = kv.second;
+        if (sType == 1 && sIdx == 0x01) {
+            biosCpuTempC = kv.second;
+        } else if (biosCpuTempC < 0 && low.find("cpu") != std::string::npos) {
+            biosCpuTempC = kv.second;
+        } else if (sType == 1 && sIdx == 0x06) {
+            biosGpuTempC = kv.second;
+        } else if (biosGpuTempC < 0 && low.find("gpu") != std::string::npos) {
+            biosGpuTempC = kv.second;
         }
     }
-    if (out.cpuTempC < 0 && !senSnap.empty()) {
-        for (const auto& kv : senSnap) {
-            if (kv.second > 0 && kv.second < 130) { out.cpuTempC = kv.second; break; }
+
+    double rawCpuTemp = -1.0;
+    std::string cpuSrc;
+    if (lhmCpuTempC > 0.0) {
+        rawCpuTemp = lhmCpuTempC;
+        cpuSrc = "LHM";
+    } else if (biosCpuTempC > 0) {
+        rawCpuTemp = static_cast<double>(biosCpuTempC);
+        cpuSrc = "BIOS";
+    } else {
+        std::string fbSrc;
+        double fb = TrySampleFallbackCpuTempC(out.cpuUtilPct, fbSrc);
+        if (fb > 0.0) {
+            rawCpuTemp = fb;
+            cpuSrc = fbSrc;
         }
+    }
+    if (rawCpuTemp > 0.0) {
+        if (g_perf.prevCpuSource != cpuSrc) {
+            g_perf.cpuTempWindow.clear();
+            g_perf.prevCpuSource = cpuSrc;
+        }
+        double smoothed = SmoothMedian3(g_perf.cpuTempWindow, rawCpuTemp);
+        out.cpuTempC = std::clamp(static_cast<int>(std::lround(smoothed)), 1, 130);
+        out.cpuTempSource = cpuSrc;
+    }
+
+    std::string nativeDiskSrc;
+    int nativeDiskTempC = SampleNativeDiskTempC(nativeDiskSrc);
+    if (nativeDiskTempC > 0) {
+        out.diskTempC = nativeDiskTempC;
+        out.diskTempSource = nativeDiskSrc;
+    } else if (lhmDiskTempC > 0.0) {
+        out.diskTempC = static_cast<int>(std::lround(lhmDiskTempC));
+        out.diskTempSource = "LHM";
     }
 
     // Map ACPI Fans -> CPU / GPU RPM
@@ -563,6 +1110,7 @@ PerformanceSnapshot PerformanceMonitor::Sample(
 
     // 3. GPU metrics (NVML primary, DXGI + PDH fallback)
     bool gotNvml = false;
+    double nvmlGpuTempC = -1.0;
     if (g_perf.nvml.initialized && g_perf.nvml.device) {
         NvmlState& n = g_perf.nvml;
         out.gpuName = !n.deviceName.empty() ? n.deviceName : g_perf.dxgiGpuName;
@@ -578,7 +1126,7 @@ PerformanceSnapshot PerformanceMonitor::Sample(
         if (n.pGetTemp) {
             unsigned int t = 0;
             if (n.pGetTemp(n.device, NVML_TEMP_GPU, &t) == NVML_OK && t > 0 && t < 130) {
-                out.gpuTempC = static_cast<int>(t);
+                nvmlGpuTempC = static_cast<double>(t);
             }
         }
         if (n.pGetPower) {
@@ -620,6 +1168,28 @@ PerformanceSnapshot PerformanceMonitor::Sample(
             double gp = ReadPdhMaxArray(g_perf.hGpuEng, true);
             if (gp >= 0.0) out.gpuUtilPct = std::clamp(static_cast<int>(std::lround(gp)), 0, 100);
         }
+    }
+
+    double rawGpuTemp = -1.0;
+    std::string gpuTSrc;
+    if (nvmlGpuTempC > 0.0) {
+        rawGpuTemp = nvmlGpuTempC;
+        gpuTSrc = "NVML";
+    } else if (lhmGpuTempC > 0.0) {
+        rawGpuTemp = lhmGpuTempC;
+        gpuTSrc = "LHM";
+    } else if (biosGpuTempC > 0) {
+        rawGpuTemp = static_cast<double>(biosGpuTempC);
+        gpuTSrc = "BIOS";
+    }
+    if (rawGpuTemp > 0.0) {
+        if (g_perf.prevGpuSource != gpuTSrc) {
+            g_perf.gpuTempWindow.clear();
+            g_perf.prevGpuSource = gpuTSrc;
+        }
+        double smoothed = SmoothMedian3(g_perf.gpuTempWindow, rawGpuTemp);
+        out.gpuTempC = std::clamp(static_cast<int>(std::lround(smoothed)), 1, 130);
+        out.gpuTempSource = gpuTSrc;
     }
 
     // 4. Memory metrics
@@ -665,6 +1235,18 @@ void PerformanceMonitor::Shutdown() {
         g_perf.lhmSvc->Release();
         g_perf.lhmSvc = nullptr;
     }
+    if (g_perf.cimSvc) {
+        g_perf.cimSvc->Release();
+        g_perf.cimSvc = nullptr;
+    }
+    if (g_perf.wmiSvc) {
+        g_perf.wmiSvc->Release();
+        g_perf.wmiSvc = nullptr;
+    }
+    if (g_perf.storageSvc) {
+        g_perf.storageSvc->Release();
+        g_perf.storageSvc = nullptr;
+    }
     if (g_perf.nvml.initialized && g_perf.nvml.pShutdown) {
         g_perf.nvml.pShutdown();
     }
@@ -672,5 +1254,18 @@ void PerformanceMonitor::Shutdown() {
         FreeLibrary(g_perf.nvml.dll);
     }
     g_perf.nvml = {};
+    g_perf.lastLhmProbeMs = 0;
+    g_perf.lastCimProbeMs = 0;
+    g_perf.lastWmiProbeMs = 0;
+    g_perf.lastStorageProbeMs = 0;
+    g_perf.lastDiskPollMs = 0;
+    g_perf.lastDiskWmiMs = 0;
+    g_perf.cachedDiskTempC = -1;
+    g_perf.cachedDiskSource.clear();
+    g_perf.activeDriveIndices.clear();
+    g_perf.cpuTempWindow.clear();
+    g_perf.gpuTempWindow.clear();
+    g_perf.prevCpuSource.clear();
+    g_perf.prevGpuSource.clear();
     g_perf.initialized = false;
 }

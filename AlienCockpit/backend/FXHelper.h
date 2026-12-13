@@ -61,6 +61,8 @@ public:
 		deferV5Refresh = false;
 	std::atomic<bool> softwareOverrideActive{ false };
 	std::atomic<bool> kbdIdleOff{ false };
+	std::atomic<bool> kbdIdleSleeping{ false };
+	std::atomic<bool> kbdIdleFading{ false };
 	int finalBrightness = -1;
 
 	FXHelper();
@@ -70,7 +72,12 @@ public:
 	bool HasDedicatedKeyboardDevice() const;
 	void SetKeyboardIdleOff(bool off);
 	bool IsKeyboardIdleOff() const { return kbdIdleOff.load(std::memory_order_acquire); }
-	void RefreshKeyboardOnly();
+	bool IsKeyboardIdleActive() const {
+		return kbdIdleOff.load(std::memory_order_acquire) || kbdIdleSleeping.load(std::memory_order_acquire);
+	}
+	bool IsKeyboardIdleFading() const { return kbdIdleFading.load(std::memory_order_acquire); }
+	void PrepareKeyboardFadeIn();
+	void RefreshKeyboardOnly(bool hardwareDevicesOnly = false);
 	AlienFX_SDK::Afx_action BlendPower(double power, AlienFX_SDK::Afx_action* from, AlienFX_SDK::Afx_action* to);
 	void Start();
 	void Stop();

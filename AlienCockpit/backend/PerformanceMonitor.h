@@ -16,6 +16,7 @@ struct PerformanceSnapshot {
     double cpuPowerW = -1.0;
     double cpuVoltageV = -1.0;
     int cpuTempC = -1;
+    std::string cpuTempSource;
     int cpuFanRpm = -1;
 
     // GPU
@@ -23,6 +24,7 @@ struct PerformanceSnapshot {
     std::string gpuSource;
     int gpuUtilPct = 0;
     int gpuTempC = -1;
+    std::string gpuTempSource;
     double gpuPowerW = -1.0;
     double gpuPowerLimitW = -1.0;
     int gpuClockMhz = -1;
@@ -52,6 +54,7 @@ struct PerformanceSnapshot {
     double diskReadKbps = 0.0;
     double diskWriteKbps = 0.0;
     int diskTempC = -1;
+    std::string diskTempSource;
 };
 
 class PerformanceMonitor {

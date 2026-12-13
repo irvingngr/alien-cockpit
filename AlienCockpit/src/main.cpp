@@ -281,7 +281,7 @@ static void SyncIdleTimer(HWND hwnd) {
     bool kbdEnabled = (conf && conf->autoKbdOff != 0);
     bool anyActiveOff = g_screenAutoOffActive.load(std::memory_order_acquire) ||
                         g_kbdAutoOffActive.load(std::memory_order_acquire) ||
-                        (fxhl && fxhl->IsKeyboardIdleOff());
+                        (fxhl && fxhl->IsKeyboardIdleActive());
     UINT desiredMs = anyActiveOff ? 80 : ((screenEnabled || kbdEnabled) ? 250 : 0);
     if (desiredMs == g_idleTimerPeriodMs) return;
     if (desiredMs == 0) {
@@ -295,9 +295,8 @@ static void SyncIdleTimer(HWND hwnd) {
 static void WakeKeyboardFromIdle() {
     g_kbdAutoOffActive.store(false, std::memory_order_release);
     g_kbdIdleArmMs = GetTickCount64();
-    if (fxhl && fxhl->IsKeyboardIdleOff()) {
-        fxhl->SetKeyboardIdleOff(false);
-        CockpitBridge::NotifyKeyboardWake();
+    if (fxhl && fxhl->IsKeyboardIdleActive()) {
+        CockpitBridge::StartKeyboardIdleFadeIn();
     }
 }
 
@@ -320,7 +319,7 @@ static void WakeScreenFromIdle(HWND hwnd, bool fromKeyboard) {
 static void HandleIdleWake(HWND hwnd, bool fromKeyboard) {
     bool wasScreenOff = g_screenAutoOffActive.load(std::memory_order_acquire);
     bool wasKbdOff = g_kbdAutoOffActive.load(std::memory_order_acquire) ||
-                     (fxhl && fxhl->IsKeyboardIdleOff());
+                     (fxhl && fxhl->IsKeyboardIdleActive());
     if (wasScreenOff) {
         WakeScreenFromIdle(hwnd, fromKeyboard);
     }
@@ -341,7 +340,7 @@ static void OnIdleSettingsChanged(HWND hwnd, bool rearmScreen, bool rearmKbd) {
     if (rearmKbd || !(conf && conf->autoKbdOff)) {
         g_kbdIdleArmMs = now;
         if (!(conf && conf->autoKbdOff) &&
-            (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleOff()))) {
+            (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleActive()))) {
             WakeKeyboardFromIdle();
         }
     }
@@ -364,7 +363,7 @@ static void CheckIdleAutoOff(HWND hwnd) {
 
     bool screenOff = g_screenAutoOffActive.load(std::memory_order_acquire);
     bool kbdOff = g_kbdAutoOffActive.load(std::memory_order_acquire) ||
-                  (fxhl && fxhl->IsKeyboardIdleOff());
+                  (fxhl && fxhl->IsKeyboardIdleActive());
     if (screenOff || kbdOff) {
         bool inputChanged = (lii.dwTime != g_lastInputTickAtSleep);
         bool cursorMoved = (hasPt && g_hasCursorAtSleep &&
@@ -387,7 +386,7 @@ static void CheckIdleAutoOff(HWND hwnd) {
                 g_cursorAtSleep = curPt;
                 g_hasCursorAtSleep = true;
             }
-            fxhl->SetKeyboardIdleOff(true);
+            CockpitBridge::StartKeyboardIdleFadeOut();
             SyncIdleTimer(hwnd);
         }
     }
@@ -421,7 +420,7 @@ static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lP
             if ((isKeyDown || isKeyUp) &&
                 (g_screenAutoOffActive.load(std::memory_order_acquire) ||
                  g_kbdAutoOffActive.load(std::memory_order_acquire) ||
-                 (fxhl && fxhl->IsKeyboardIdleOff()))) {
+                 (fxhl && fxhl->IsKeyboardIdleActive()))) {
                 if (mDlg && !g_exiting.load(std::memory_order_acquire) &&
                     !g_idleWakePosted.exchange(true, std::memory_order_acq_rel)) {
                     if (!PostMessageW(mDlg, WM_APP_IDLE_WAKE, 1, 0)) {
@@ -1084,17 +1083,11 @@ static void HandleTrayAction(HWND hwnd, const std::string& action) {
         }
     } else if (action == "toggleLights" && conf && fxhl) {
         conf->lightsOn = conf->lightsOn ? 0 : 1;
-        if (!conf->lightsOn) {
-            g_kbdAutoOffActive.store(false, std::memory_order_release);
-            fxhl->kbdIdleOff.store(false, std::memory_order_release);
-        } else {
-            g_kbdAutoOffActive.store(false, std::memory_order_release);
+        g_kbdAutoOffActive.store(false, std::memory_order_release);
+        if (conf->lightsOn) {
             g_kbdIdleArmMs = GetTickCount64();
-            if (fxhl->IsKeyboardIdleOff()) {
-                fxhl->kbdIdleOff.store(false, std::memory_order_release);
-                CockpitBridge::NotifyKeyboardWake();
-            }
         }
+        CockpitBridge::CancelKeyboardIdleFade(false);
         fxhl->SetState(true);
         if (conf->lightsOn) {
             fxhl->ClearAndRefresh(true);
@@ -1413,7 +1406,7 @@ static void InitWebView(HWND hwnd) {
                                                     jsonStr.find("\"autoKbdOff") != std::string::npos);
                                             }
                                             if (jsonStr.find("\"toggleLights\"") != std::string::npos ||
-                                                (g_kbdAutoOffActive.load(std::memory_order_acquire) && fxhl && !fxhl->IsKeyboardIdleOff())) {
+                                                (g_kbdAutoOffActive.load(std::memory_order_acquire) && fxhl && !fxhl->IsKeyboardIdleActive())) {
                                                 g_kbdAutoOffActive.store(false, std::memory_order_release);
                                                 if (conf && conf->lightsOn) {
                                                     g_kbdIdleArmMs = GetTickCount64();
@@ -1656,6 +1649,9 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         } else if (wParam == TIMER_DEVCHANGE_RESCAN) {
             KillTimer(hwnd, TIMER_DEVCHANGE_RESCAN);
             if (conf && fxhl && !g_exiting.load(std::memory_order_acquire)) {
+                if (fxhl->IsKeyboardIdleFading()) {
+                    CockpitBridge::CancelKeyboardIdleFade(false);
+                }
                 fxhl->Stop();
                 bool changed = conf->afx_dev.AlienFXEnumDevices(mon ? mon->acpi : nullptr);
                 if (changed) {
@@ -1726,7 +1722,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             g_screenAutoOffActive.store(false, std::memory_order_release);
             g_screenIdleArmMs = GetTickCount64();
             g_kbdIdleArmMs = GetTickCount64();
-            if (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleOff())) {
+            if (g_kbdAutoOffActive.load(std::memory_order_acquire) || (fxhl && fxhl->IsKeyboardIdleActive())) {
                 WakeKeyboardFromIdle();
             }
             SyncScreenPowerRequests();
@@ -1766,17 +1762,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             }
         } else if (id == IDM_TRAY_LIGHTS && conf && fxhl) {
             conf->lightsOn = conf->lightsOn ? 0 : 1;
-            if (!conf->lightsOn) {
-                g_kbdAutoOffActive.store(false, std::memory_order_release);
-                fxhl->kbdIdleOff.store(false, std::memory_order_release);
-            } else {
-                g_kbdAutoOffActive.store(false, std::memory_order_release);
+            g_kbdAutoOffActive.store(false, std::memory_order_release);
+            if (conf->lightsOn) {
                 g_kbdIdleArmMs = GetTickCount64();
-                if (fxhl->IsKeyboardIdleOff()) {
-                    fxhl->kbdIdleOff.store(false, std::memory_order_release);
-                    CockpitBridge::NotifyKeyboardWake();
-                }
             }
+            CockpitBridge::CancelKeyboardIdleFade(false);
             fxhl->SetState(true);
             if (conf->lightsOn) {
                 fxhl->ClearAndRefresh(true);
@@ -1830,8 +1820,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             WTSUnRegisterSessionNotification(hwnd);
             g_wtsRegistered = false;
         }
-        if (fxhl && fxhl->IsKeyboardIdleOff()) {
-            fxhl->SetKeyboardIdleOff(false);
+        if (fxhl && (fxhl->IsKeyboardIdleActive() || fxhl->IsKeyboardIdleFading())) {
+            CockpitBridge::CancelKeyboardIdleFade(true);
         }
         if (g_kbdHook) {
             UnhookWindowsHookEx(g_kbdHook);

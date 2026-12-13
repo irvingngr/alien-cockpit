@@ -22,6 +22,9 @@ public:
 	map<byte,byte> fanSleep;
 	map<WORD, short> senValues, maxTemps;
 	map<byte,map<WORD, byte>> senBoosts;
+	int extCpuTempC = -1, extGpuTempC = -1, extDiskTempC = -1;
+	bool extCpuIsDirectMsr = false;
+	ULONGLONG extTempUpdatedMs = 0;
 	WORD powerMode = 0;
 	WORD fansize = 0, powerSize = 0, sensorSize = 0;
 	bool modified = true;
@@ -29,6 +32,10 @@ public:
 
 	MonHelper();
 	~MonHelper();
+	WORD GetCpuSensorSid() const;
+	WORD GetGpuSensorSid() const;
+	void UpdateExternalTemps(int cpuTempC, bool cpuIsDirectMsr, int gpuTempC, int diskTempC);
+	short GetEffectiveSensorTemp(WORD sid) const;
 	void Start();
 	void Stop();
 	void SetCurrentMode(int newMode = -1);

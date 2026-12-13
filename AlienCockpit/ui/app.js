@@ -1879,7 +1879,8 @@ function ensureFanSpinLoop() {
 function applyTelemetry(data) {
   if (data.system) {
     document.getElementById('hud-cpu').textContent = `${data.system.cpu ?? 0}%`;
-    document.getElementById('hud-temp').textContent = `${data.system.temp > 0 ? data.system.temp : '--'}°C`;
+    state.lastSystemTemp = data.system.temp > 0 ? data.system.temp : -1;
+    document.getElementById('hud-temp').textContent = formatTempValue(state.lastSystemTemp);
     document.getElementById('hud-batt').textContent = `${data.system.batt >= 0 ? data.system.batt : '--'}%`;
   }
 
@@ -2995,7 +2996,13 @@ function initMiscActions() {
     });
   });
 
-  const getPrimarySensorId = () => (Array.isArray(state.lastSensors) && state.lastSensors.length > 0 ? (state.lastSensors[0].id ?? 0) : 0);
+  const getPrimarySensorId = () => {
+    if (Array.isArray(state.lastSensors) && state.lastSensors.length > 0) {
+      const cpu = state.lastSensors.find((s) => s.id === 257 || String(s.name || '').toLowerCase().includes('cpu'));
+      return cpu ? (cpu.id ?? 257) : (state.lastSensors[0].id ?? 257);
+    }
+    return 257;
+  };
 
   document.querySelectorAll('[data-tpreset]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3563,8 +3570,20 @@ function initPerformanceControls() {
         renderPerformanceTelemetry(state.lastPerf);
       }
       const hudTemp = document.getElementById('hud-temp');
-      if (hudTemp && state.lastPerf && state.lastPerf.cpu && state.lastPerf.cpu.temp > 0) {
-        hudTemp.textContent = formatTempValue(state.lastPerf.cpu.temp);
+      if (hudTemp) {
+        const hudC = (typeof state.lastSystemTemp === 'number' && state.lastSystemTemp > 0)
+          ? state.lastSystemTemp
+          : (state.lastPerf && state.lastPerf.cpu && state.lastPerf.cpu.temp > 0 ? state.lastPerf.cpu.temp : -1);
+        hudTemp.textContent = formatTempValue(hudC);
+      }
+      const sensorListEl = document.getElementById('sensor-list');
+      if (sensorListEl && Array.isArray(state.lastSensors)) {
+        const vals = sensorListEl.querySelectorAll('.telemetry-val');
+        state.lastSensors.forEach((s, idx) => {
+          if (vals[idx]) {
+            vals[idx].textContent = formatTempValue(s.temp);
+          }
+        });
       }
     });
   });
