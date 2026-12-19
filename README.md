@@ -149,6 +149,6 @@ Alien Cockpit is free and open-source software maintained independently. If it h
 
 ## Credits & License
 
-Crafted by [**Irving Ngr**](https://ngservers.net) as a lightweight Windows 11 fork of [`alien-tools`](https://github.com/T-Troll/alien-tools) by **Rik Lain (T-Troll)**.
+Crafted by [**Irving Ngr**](https://ngservers.net).
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [GPL License](LICENSE).
